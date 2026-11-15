@@ -1,0 +1,21 @@
+# Several servers, one database: the migrations run once, on the last server, when the new code is on all of them.
+# If they fail, the servers already deployed go back with steps_undo.
+version: 1
+build:
+  image: {from: alpine:3}
+  steps:
+    - run: mkdir -p out && printf 'example\n' > out/app
+artifact:
+  paths: [out/app]
+deploy:
+  targets: [api-1, api-2]
+  max_parallel: 1
+  steps:
+    - {name: install, run: /opt/deploy/install-release}
+  check: {run: /opt/deploy/check-health}
+  after:
+    steps:
+      - {name: migrations, run_last: /opt/deploy/run-migrations}
+  steps_undo:
+    - run: /opt/deploy/restore-previous-release
+    - run: /opt/deploy/check-health

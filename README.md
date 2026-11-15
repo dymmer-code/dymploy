@@ -462,6 +462,7 @@ produce warnings. No secret is applied merely by asking for status.
 ## Deployment and cache administration (v0.10.1)
 
 - [Multiple destinations and artifact-only retries](docs/dymploy-yaml.md#multiple-deployment-destinations).
+- [Steps for the first or the last destination only (`run_first`, `run_last`), and the undo of the destinations already deployed](docs/dymploy-yaml.md#a-step-for-the-first-or-the-last-target); example in `examples/migrate-once.yaml`.
 - [Optional recovery and finalization](docs/dymploy-yaml.md#recovery-and-finalization).
 - [Cache inventory, generations and invalidation](docs/dymploy-yaml.md#cache-compatibility-and-invalidation).
 

@@ -217,6 +217,9 @@ type Request struct {
 	// Params are the build params of the application for this run (backlog dymploy #42): variables of every phase, below
 	// the env of each step and below dymploy's own variables.
 	Params map[string]string
+	// NotFirst and NotLast say that this target is not the first, or not the last, of deploy.targets (backlog dymploy #44).
+	// Their zero value is a single target, which is both, so a step for the first or the last one runs.
+	NotFirst, NotLast bool
 }
 
 var unsafe = regexp.MustCompile(`[^A-Za-z0-9_.-]+`)
@@ -318,8 +321,12 @@ func (d *Deployer) Run(parent context.Context, r Request) (result int, runErr er
 	n := len(r.Deploy.Steps)
 	for i, s := range r.Deploy.Steps {
 		name := stepName(s.Name, i)
+		if !s.RunsOn(!r.NotFirst, !r.NotLast) {
+			log.System(fmt.Sprintf("[%d/%d] %s skipped: %s", i+1, n, name, r.onlyOn(s)))
+			continue
+		}
 		log.System(fmt.Sprintf("[%d/%d] %s", i+1, n, name))
-		code, err := conn.Run(ctx, s.Run, r.stepEnv(s.Env, env), log.Stdout(), log.Stderr())
+		code, err := conn.Run(ctx, s.Script(), r.stepEnv(s.Env, env), log.Stdout(), log.Stderr())
 		if err != nil {
 			return ended(fmt.Errorf("running %q on %s: %w", name, t.Name, err))
 		}
@@ -342,19 +349,41 @@ func (d *Deployer) Run(parent context.Context, r Request) (result int, runErr er
 	if r.Deploy.After != nil {
 		for i, s := range r.Deploy.After.Steps {
 			name := stepName(s.Name, i)
+			if !s.RunsOn(!r.NotFirst, !r.NotLast) {
+				log.System(fmt.Sprintf("after [%d/%d] %s skipped: %s", i+1, len(r.Deploy.After.Steps), name, r.onlyOn(s)))
+				continue
+			}
 			log.System(fmt.Sprintf("after [%d/%d] %s", i+1, len(r.Deploy.After.Steps), name))
-			code, err := conn.Run(ctx, s.Run, r.stepEnv(s.Env, env), log.Stdout(), log.Stderr())
+			// A step for the last target is the one that completes the deployment of all of them: if it fails, this target is
+			// undone too (and RunMany undoes the others), so none is left with the new version and the rest with the old.
+			phase = "after"
+			if s.RunLast != "" {
+				phase = "run_last"
+			}
+			code, err := conn.Run(ctx, s.Script(), r.stepEnv(s.Env, env), log.Stdout(), log.Stderr())
 			if err != nil {
 				return ended(fmt.Errorf("running %q on %s: %w", name, t.Name, err))
 			}
 			if code != 0 {
-				log.System(fmt.Sprintf("after %s failed with exit code %d: the deployment itself succeeded, nothing is undone", name, code))
+				if r.Deploy.HasRunLast() {
+					log.System(fmt.Sprintf("after %s failed with exit code %d: the definition has a step for the last target, so the deployment is undone as a whole", name, code))
+				} else {
+					log.System(fmt.Sprintf("after %s failed with exit code %d: the deployment itself succeeded, nothing is undone", name, code))
+				}
 				return ExitAfter, nil
 			}
 		}
 	}
 	log.System("deployed to " + t.Name)
 	return 0, nil
+}
+
+// onlyOn says, for the log, why a step does not run on this target.
+func (r Request) onlyOn(s manifest.DeployStep) string {
+	if s.RunFirst != "" {
+		return "it is only for the first target"
+	}
+	return "it is only for the last target"
 }
 
 // noUndo tells, in the log, what is true after a failure: nothing is rolled back.

@@ -3,6 +3,7 @@ package deploy
 import (
 	"context"
 	"fmt"
+	"strconv"
 	"sync"
 	"time"
 
@@ -94,23 +95,13 @@ func (d *Deployer) RunMany(ctx context.Context, r Request, targets []Target, rep
 				}
 				req := r
 				req.Target = targets[i]
+				req.NotFirst, req.NotLast = i > 0, i < len(targets)-1
 				def := *r.Deploy
 				def.Target = targets[i].Name
 				def.Targets = nil
 				req.Deploy = &def
-				var log *runner.LineReporter
-				if len(targets) > 1 {
-					prefix := "[" + targets[i].Name + "] "
-					log = runner.NewLineReporter(func(s runner.Stream, line string) {
-						switch s {
-						case runner.Stdout:
-							fmt.Fprintln(r.Log.Stdout(), prefix+line)
-						case runner.Stderr:
-							fmt.Fprintln(r.Log.Stderr(), prefix+line)
-						default:
-							r.Log.System(prefix + line)
-						}
-					})
+				log := prefixedLog(r, targets[i].Name, len(targets) > 1)
+				if log != nil {
 					req.Log = log
 				}
 				var code int
@@ -150,5 +141,89 @@ func (d *Deployer) RunMany(ctx context.Context, r Request, targets []Target, rep
 	if ctx.Err() != nil {
 		return out, ctx.Err()
 	}
+	// A definition with a step for the last target is one deployment of all of them: if it did not get to the end, the
+	// targets that were deployed are undone, last first (backlog dymploy #44). Definitions without one keep what each target
+	// did, as before.
+	if failed && !r.SecretsOnly && r.Deploy.HasRunLast() {
+		d.undoDeployed(ctx, r, targets, &out, emit)
+	}
 	return out, firstErr
+}
+
+// prefixedLog gives a target its own reporter, with its name in front of every line, when there are several. nil otherwise.
+func prefixedLog(r Request, name string, several bool) *runner.LineReporter {
+	if !several {
+		return nil
+	}
+	prefix := "[" + name + "] "
+	return runner.NewLineReporter(func(s runner.Stream, line string) {
+		switch s {
+		case runner.Stdout:
+			fmt.Fprintln(r.Log.Stdout(), prefix+line)
+		case runner.Stderr:
+			fmt.Fprintln(r.Log.Stderr(), prefix+line)
+		default:
+			r.Log.System(prefix + line)
+		}
+	})
+}
+
+// undoDeployed runs steps_undo on the targets that finished well, in reverse order, after the deployment as a whole failed.
+// The artifact and the secrets file of those targets are gone (each target removes them when it finishes), so the steps get
+// the variables of dymploy but not DYMPLOY_ARTIFACT or DYMPLOY_SECRETS_FILE; finally is not run again. A target that cannot
+// be undone does not stop the others.
+func (d *Deployer) undoDeployed(ctx context.Context, r Request, targets []Target, out *Outcome, emit func()) {
+	failedTarget := ""
+	for _, res := range out.Targets {
+		if res.State == "failed" {
+			failedTarget = res.Name
+			break
+		}
+	}
+	if len(r.Deploy.StepsUndo) == 0 {
+		r.Log.System("the deployment did not get to the end, and deploy.steps_undo is empty: the targets already deployed stay as they are")
+		return
+	}
+	r.Log.System("the deployment did not get to the end: the targets already deployed are undone, last first")
+	for i := len(targets) - 1; i >= 0; i-- {
+		if out.Targets[i].State != "succeeded" {
+			continue
+		}
+		req := r
+		req.Target = targets[i]
+		log := prefixedLog(r, targets[i].Name, len(targets) > 1)
+		if log != nil {
+			req.Log = log
+		}
+		ok := d.undoTarget(ctx, req, failedTarget, out.ExitCode)
+		if log != nil {
+			log.Close()
+		}
+		if ok {
+			out.Targets[i].State = "undone"
+		} else {
+			out.Targets[i].State = "undo_failed"
+		}
+		emit()
+	}
+}
+
+// undoTarget connects again to a target that was deployed and runs deploy.steps_undo there. It says whether they all ran.
+func (d *Deployer) undoTarget(ctx context.Context, r Request, failedTarget string, exitCode int) bool {
+	log := r.Log
+	conn, err := d.Remote.Dial(ctx, r.Target)
+	if err != nil {
+		log.System(fmt.Sprintf("could not connect to %s to undo it: %v", r.Target.Name, err))
+		return false
+	}
+	defer conn.Close()
+	env := r.baseEnv("")
+	delete(env, "DYMPLOY_ARTIFACT")
+	env["DYMPLOY_DEPLOY_STATUS"] = "failed"
+	env["DYMPLOY_FAILED_PHASE"] = "deployment"
+	env["DYMPLOY_FAILED_TARGET"] = failedTarget
+	env["DYMPLOY_EXIT_CODE"] = strconv.Itoa(exitCode)
+	env["DYMPLOY_UNDO_STATUS"] = "not_run"
+	log.System("undoing the deployment of " + r.Target.Name + " (" + failedTarget + " did not get to the end)")
+	return runLifecycleSteps(ctx, conn, r, "steps_undo", r.Deploy.StepsUndo, env, false)
 }

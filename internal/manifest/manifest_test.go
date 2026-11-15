@@ -393,3 +393,53 @@ func TestRecoveryAndFinallyValidation(t *testing.T) {
 		}
 	}
 }
+
+// Backlog dymploy #44: run_first and run_last.
+func TestStepsForTheFirstAndTheLastTarget(t *testing.T) {
+	const head = minimal + "deploy:\n  targets: [a, b]\n"
+	m, err := Parse([]byte(head + "  steps:\n    - {run_first: init}\n    - {run: install}\n    - {run_last: migrate}\n  after:\n    steps:\n      - {run_last: notify}\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !m.Deploy.HasRunLast() || !m.Deploy.HasPositionalSteps() {
+		t.Fatal("it has steps for the last target")
+	}
+	s := m.Deploy.Steps
+	if s[0].Script() != "init" || s[2].Script() != "migrate" || !s[0].RunsOn(true, false) || s[0].RunsOn(false, true) ||
+		!s[2].RunsOn(false, true) || s[2].RunsOn(true, false) || !s[1].RunsOn(false, false) {
+		t.Fatalf("%+v", s)
+	}
+	plain, err := Parse([]byte(head + "  steps: [{run: install}]\n"))
+	if err != nil || plain.Deploy.HasRunLast() || plain.Deploy.HasPositionalSteps() {
+		t.Fatal(err)
+	}
+}
+
+func TestInvalidFirstAndLastSteps(t *testing.T) {
+	const head = minimal + "deploy:\n  targets: [a, b]\n"
+	cases := []struct{ name, yaml, want string }{
+		{"two commands", head + "  steps: [{run: x, run_last: y}]\n", "more than one"},
+		{"first and last", head + "  steps: [{run_first: x, run_last: y}]\n", "more than one"},
+		{"no command", head + "  steps: [{name: nothing}]\n", "needs a command"},
+		{"empty run_last", head + "  steps: [{run_last: \"  \"}]\n", "run_last"},
+		{"first after a plain step", head + "  steps: [{run: x}, {run_first: y}]\n", "first target go before"},
+		{"first after a last step", head + "  steps: [{run_last: x}, {run_first: y}]\n", "first target go before"},
+		{"plain after a last step", head + "  steps: [{run_last: x}, {run: y}]\n", "last target go after"},
+		{"in steps_undo", head + "  steps: [{run: x}]\n  steps_undo: [{run_last: y}]\n", "deploy.steps_undo[0].run_last"},
+		{"in finally", head + "  steps: [{run: x}]\n  finally:\n    steps: [{run_first: y}]\n", "deploy.finally.steps[0].run_first"},
+		{"in secrets_steps", head + "  secrets: true\n  steps: [{run: x}]\n  secrets_steps: [{run_last: y}]\n", "deploy.secrets_steps[0].run_last"},
+		{"in parallel", head + "  max_parallel: 2\n  steps: [{run: x}, {run_last: y}]\n", "max_parallel"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			_, err := Parse([]byte(c.yaml))
+			if err == nil || !strings.Contains(err.Error(), c.want) {
+				t.Fatalf("want an error with %q, got %v", c.want, err)
+			}
+		})
+	}
+	// Several at once in parallel is fine when no step is positional.
+	if _, err := Parse([]byte(head + "  max_parallel: 2\n  steps: [{run: x}]\n")); err != nil {
+		t.Fatal(err)
+	}
+}

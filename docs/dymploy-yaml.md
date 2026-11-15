@@ -162,9 +162,60 @@ Recovery/finalization receive these reserved variables (step `env` cannot overri
 | Variable | Values |
 |---|---|
 | `DYMPLOY_DEPLOY_STATUS` | `succeeded`, `failed`, `aborted` (outcome before finalization) |
-| `DYMPLOY_FAILED_PHASE` | `upload`, `steps`, `check`, `after`, or empty on success |
+| `DYMPLOY_FAILED_PHASE` | `upload`, `steps`, `check`, `after`, `run_last`, `deployment` (see below), or empty on success |
+| `DYMPLOY_FAILED_TARGET` | Only in the undo of a target that had been deployed (see below): the target that did not get to the end |
 | `DYMPLOY_EXIT_CODE` | Original exit code; transport errors/cancellation may have 0, so use status too |
 | `DYMPLOY_UNDO_STATUS` | `not_run`, `skipped` (cancellation), `succeeded`, `failed`; available to finalization |
+
+### A step for the first or the last target
+
+With several `targets`, every step of `steps` and `after` runs on every target. A step can say, instead of `run`, that it is
+for one of them only (a step has exactly one of the three keys):
+
+| Key | Where it runs |
+|---|---|
+| `run` | on every target |
+| `run_first` | only on the first target of `deploy.targets`, before the other steps of that list |
+| `run_last` | only on the last target, after the other steps of that list |
+
+They are valid in `deploy.steps` and `deploy.after` only, with `max_parallel` 1 (the default): the targets are changed one at a
+time, so the first one is known and the last one comes when the others are done. In a list the `run_first` steps go first and the
+`run_last` steps go last. With a single target it is both the first and the last one.
+
+```yaml
+deploy:
+  targets: [api-1, api-2]
+  steps:
+    - {name: install, run: /opt/deploy/install-release}
+  after:
+    steps:
+      - {name: migrations, run_last: cd /srv/api/current && npm run runMigration}
+  steps_undo:
+    - {run: /opt/deploy/restore-previous-release}
+```
+
+`migrations` runs once, on `api-2` (`$DYMPLOY_TARGET`, its connection, its secrets), when the code is already on both.
+
+**A definition with a `run_last` is one deployment of all its targets.** If it does not get to the end (the `run_last` step fails,
+or a target before the last one fails so the last is never reached), the targets already deployed are undone, last first, with
+their `steps_undo`. This is an exception to what the rest of this page says, and it only applies to definitions that have a
+`run_last`:
+
+- The last target is undone too when its `run_last` step fails, and also when any of its `after` steps fails, so no target stays
+  with the new version while the others went back.
+- A target that finished is undone by connecting to it again and running `steps_undo`. Its artifact and its secrets file are no
+  longer there (each target removes them when it finishes), so `DYMPLOY_ARTIFACT` and `DYMPLOY_SECRETS_FILE` are not set: a
+  `steps_undo` that goes back to the previous release does not need them. `finally` does not run again, and the `after` steps
+  of that target did run. The variables are `DYMPLOY_DEPLOY_STATUS=failed`, `DYMPLOY_FAILED_PHASE=deployment`,
+  `DYMPLOY_FAILED_TARGET` and `DYMPLOY_UNDO_STATUS=not_run`. The result of such a target is `undone`, or `undo_failed`; a failing
+  target does not stop the undo of the others.
+- Without `steps_undo` nothing is undone, and the log says so.
+- A job that is stopped undoes nothing, as everywhere else.
+
+`steps_undo` cannot revert a database migration that was already applied: going back to the previous code with a migrated schema
+may not be safe. Write the `run_last` step (and the code) so that the previous release still works with the new schema.
+
+An older dymploy rejects the new keys, so upgrade the executor before using them in a repository.
 
 Maintenance must be released only in `after` or **after restoring and checking health in `steps_undo`**.
 Never release it in `finally`. dymploy does not know any maintenance API: the commands below are example

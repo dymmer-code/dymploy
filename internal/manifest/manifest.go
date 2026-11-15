@@ -108,11 +108,70 @@ type Deploy struct {
 	SecretsUndo  []DeployStep `yaml:"secrets_undo"`
 }
 
-// DeployStep is a command run on the target.
+// DeployStep is a command run on the target. Exactly one of Run, RunFirst and RunLast says the command: Run is for every
+// target; RunFirst only for the first one of deploy.targets, and RunLast only for the last one (backlog dymploy #44). The
+// last two are for deploy.steps and deploy.after only.
 type DeployStep struct {
-	Name string            `yaml:"name"`
-	Run  string            `yaml:"run"`
-	Env  map[string]string `yaml:"env"`
+	Name     string            `yaml:"name"`
+	Run      string            `yaml:"run"`
+	RunFirst string            `yaml:"run_first"`
+	RunLast  string            `yaml:"run_last"`
+	Env      map[string]string `yaml:"env"`
+}
+
+// Script is the command of the step, whichever of the three keys says it.
+func (s DeployStep) Script() string {
+	switch {
+	case s.RunFirst != "":
+		return s.RunFirst
+	case s.RunLast != "":
+		return s.RunLast
+	}
+	return s.Run
+}
+
+// RunsOn says whether the step runs on a target that is, or is not, the first and the last of the list.
+func (s DeployStep) RunsOn(first, last bool) bool {
+	switch {
+	case s.RunFirst != "":
+		return first
+	case s.RunLast != "":
+		return last
+	}
+	return true
+}
+
+// HasRunLast says whether a step of deploy.steps or deploy.after is for the last target only. Then a failure after some
+// targets were deployed undoes them (see deploy.RunMany).
+func (d *Deploy) HasRunLast() bool {
+	lists := [][]DeployStep{d.Steps}
+	if d.After != nil {
+		lists = append(lists, d.After.Steps)
+	}
+	for _, l := range lists {
+		for _, s := range l {
+			if s.RunLast != "" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// HasPositionalSteps says whether a step of deploy.steps or deploy.after is for the first or the last target only.
+func (d *Deploy) HasPositionalSteps() bool {
+	lists := [][]DeployStep{d.Steps}
+	if d.After != nil {
+		lists = append(lists, d.After.Steps)
+	}
+	for _, l := range lists {
+		for _, s := range l {
+			if s.RunFirst != "" || s.RunLast != "" {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // StepList is a list of commands run on the target.

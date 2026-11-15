@@ -28,11 +28,13 @@ func (d *Deployer) finishDeployment(parent context.Context, conn Conn, r Request
 	}
 	env["DYMPLOY_EXIT_CODE"] = strconv.Itoa(*result)
 	env["DYMPLOY_UNDO_STATUS"] = "not_run"
-	if failed && (phase == "steps" || phase == "check") {
+	// A definition with a step for the last target is one deployment of all of them (backlog dymploy #44): whatever fails, it is undone.
+	undoes := phase == "steps" || phase == "check" || phase == "run_last" || (phase == "after" && r.Deploy.HasRunLast())
+	if failed && undoes {
 		switch {
 		case len(r.Deploy.StepsUndo) == 0:
 			// Preserve the existing no-rollback behavior and its diagnostic.
-			if *runErr == nil && (*result == ExitStep || *result == ExitCheck) {
+			if *runErr == nil && (*result == ExitStep || *result == ExitCheck || *result == ExitAfter) {
 				d.noUndo(r)
 			}
 		case parent.Err() != nil:

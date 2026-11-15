@@ -77,10 +77,13 @@
       }
     },
     "deployStep": {
-      "type": "object", "additionalProperties": false, "required": ["run"],
+      "type": "object", "additionalProperties": false,
+      "oneOf": [{"required": ["run"]}, {"required": ["run_first"]}, {"required": ["run_last"]}],
       "properties": {
         "name": {"$ref": "#/$defs/stepName"},
-        "run": {"$ref": "#/$defs/run"},
+        "run": {"$ref": "#/$defs/run", "description": "Runs on every target."},
+        "run_first": {"$ref": "#/$defs/run", "description": "Only in deploy.steps and deploy.after: runs only on the first target of deploy.targets, before the other steps. Needs max_parallel 1."},
+        "run_last": {"$ref": "#/$defs/run", "description": "Only in deploy.steps and deploy.after: runs only on the last target, after the other steps. If it does not run to the end, the targets already deployed are undone with their steps_undo. Needs max_parallel 1."},
         "env": {"$ref": "#/$defs/env"}
       }
     },

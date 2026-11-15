@@ -197,8 +197,11 @@ func (v *validator) deploy(d *Deploy) {
 		strings.ContainsAny(d.Path, "\\\x00\n") || hasDotDot(d.Path)) {
 		v.add("deploy.path", "%q is not a valid path: relative, inside the bucket", d.Path)
 	}
-	v.deploySteps("deploy.steps", d.Steps)
-	v.deploySteps("deploy.steps_undo", d.StepsUndo)
+	v.deploySteps("deploy.steps", d.Steps, true)
+	v.deploySteps("deploy.steps_undo", d.StepsUndo, false)
+	if d.HasPositionalSteps() && d.MaxParallel != nil && *d.MaxParallel > 1 {
+		v.add("deploy.max_parallel", "run_first and run_last need the targets one after another: leave it at 1")
+	}
 	if len(d.StepsUndo) > 0 && len(d.Steps) == 0 {
 		v.add("deploy.steps_undo", "there is nothing to undo without deploy.steps")
 	}
@@ -206,10 +209,10 @@ func (v *validator) deploy(d *Deploy) {
 		if len(d.Finally.Steps) == 0 {
 			v.add("deploy.finally.steps", "a finally section needs at least one step")
 		}
-		v.deploySteps("deploy.finally.steps", d.Finally.Steps)
+		v.deploySteps("deploy.finally.steps", d.Finally.Steps, false)
 	}
-	v.deploySteps("deploy.secrets_steps", d.SecretsSteps)
-	v.deploySteps("deploy.secrets_undo", d.SecretsUndo)
+	v.deploySteps("deploy.secrets_steps", d.SecretsSteps, false)
+	v.deploySteps("deploy.secrets_undo", d.SecretsUndo, false)
 	if len(d.SecretsSteps) > 0 && !d.Secrets {
 		v.add("deploy.secrets_steps", "they work on the target's secrets: set deploy.secrets to true")
 	}
@@ -228,20 +231,52 @@ func (v *validator) deploy(d *Deploy) {
 		if len(d.After.Steps) == 0 {
 			v.add("deploy.after.steps", "an after section needs at least one step")
 		}
-		v.deploySteps("deploy.after.steps", d.After.Steps)
+		v.deploySteps("deploy.after.steps", d.After.Steps, true)
 	}
 }
 
-func (v *validator) deploySteps(p string, steps []DeployStep) {
+// deploySteps checks a list of commands for the target. positional says that the list may have steps for the first or the
+// last target only (run_first, run_last): deploy.steps and deploy.after.
+func (v *validator) deploySteps(p string, steps []DeployStep, positional bool) {
 	if len(steps) > maxSteps {
 		v.add(p, "too many steps (%d, the limit is %d)", len(steps), maxSteps)
 		return
 	}
 	names := map[string]bool{}
+	seenPlain, seenLast := false, false
 	for i, s := range steps {
 		sp := fmt.Sprintf("%s[%d]", p, i)
 		v.label(sp, s.Name, names)
-		v.run(sp+".run", s.Run)
+		set := 0
+		for _, k := range []struct{ key, script string }{{"run", s.Run}, {"run_first", s.RunFirst}, {"run_last", s.RunLast}} {
+			if k.script == "" {
+				continue
+			}
+			set++
+			if k.key != "run" && !positional {
+				v.add(sp+"."+k.key, "only deploy.steps and deploy.after have steps for the first or the last target")
+			}
+			v.run(sp+"."+k.key, k.script)
+		}
+		switch {
+		case set == 0:
+			v.add(sp, "needs a command: run, run_first or run_last")
+		case set > 1:
+			v.add(sp, "has more than one of run, run_first and run_last: a step says its command once")
+		}
+		if positional {
+			switch {
+			case s.RunFirst != "" && (seenPlain || seenLast):
+				v.add(sp+".run_first", "the steps for the first target go before the others")
+			case s.RunLast != "":
+				seenLast = true
+			case s.Run != "" && seenLast:
+				v.add(sp+".run", "the steps for the last target go after the others")
+			}
+			if s.Run != "" {
+				seenPlain = true
+			}
+		}
 		v.env(sp+".env", s.Env)
 	}
 }
