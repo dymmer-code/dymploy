@@ -23,6 +23,8 @@ type Command struct {
 	RequestID string `json:"request_id"`
 	After     int64  `json:"after"`
 	Limit     int    `json:"limit"`
+	// Params are the values a person gave to the build params of the application when starting a run by hand.
+	Params map[string]string `json:"params,omitempty"`
 }
 type Result struct {
 	ID    string `json:"id"`
@@ -56,6 +58,9 @@ func (s *Service) Handle(ctx context.Context, c Command) Result {
 		if errors.Is(err, ErrPending) {
 			out.Error = "pending_acceptance"
 		}
+		if errors.Is(err, ErrInvalidParams) {
+			out.Error = "invalid_params"
+		}
 		if errors.Is(err, job.ErrNotFound) {
 			out.Error = "not_found"
 		}
@@ -86,7 +91,11 @@ func (s *Service) handle(ctx context.Context, c Command) (any, error) {
 		if len(c.RequestID) < 8 || len(c.RequestID) > 128 || !a.AllowsRef(c.Ref) {
 			return nil, fmt.Errorf("invalid deployment request")
 		}
-		j, err := s.Enqueue(ctx, a, job.Origin{Owner: a.OwnerID, Project: a.ProjectID, Source: s.Catalog.OriginSource(), App: a.ID, Request: c.RequestID, Ref: c.Ref, Definition: a.Digest()})
+		values, names, err := a.ResolveParams(c.Params)
+		if err != nil {
+			return nil, err
+		}
+		j, err := s.Enqueue(ctx, a, job.Origin{Owner: a.OwnerID, Project: a.ProjectID, Source: s.Catalog.OriginSource(), App: a.ID, Request: c.RequestID, Ref: c.Ref, Definition: a.Digest(), ParamNames: names, ParamValues: values})
 		return safeJob(j), err
 	case "history":
 		limit := c.Limit
@@ -174,6 +183,9 @@ func (s *Service) Associate(ev provider.Event) (*job.Origin, []string) {
 		if s.Check != nil && s.Check(a) != nil {
 			continue
 		}
+		if a.ValidateBuildParams() != nil {
+			continue
+		}
 		if matched != nil {
 			return nil, nil
 		}
@@ -187,5 +199,10 @@ func (s *Service) Associate(ev provider.Event) (*job.Origin, []string) {
 	if ev.DeliveryID != "" {
 		request = "hook:" + ev.DeliveryID
 	}
-	return &job.Origin{Trigger: "webhook", Source: s.Catalog.OriginSource(), App: matched.ID, Owner: matched.OwnerID, Project: matched.ProjectID, Definition: matched.Digest(), Request: request, Ref: ev.Ref}, matched.TargetNames()
+	// No one gives values in a webhook: the params take their defaults, or are empty.
+	values, names, err := matched.ResolveParams(nil)
+	if err != nil {
+		return nil, nil
+	}
+	return &job.Origin{Trigger: "webhook", Source: s.Catalog.OriginSource(), App: matched.ID, Owner: matched.OwnerID, Project: matched.ProjectID, Definition: matched.Digest(), Request: request, Ref: ev.Ref, ParamNames: names, ParamValues: values}, matched.TargetNames()
 }

@@ -306,3 +306,85 @@ func TestAuthorize(t *testing.T) {
 		t.Fatalf("%v", err)
 	}
 }
+
+// Backlog dymploy #42: the params of the application are variables of the steps, below the env of the step and below
+// dymploy's own.
+func TestBuildParamsAreVariablesOfEveryDeploymentPhase(t *testing.T) {
+	f := newFx(t)
+	d := definition(t, `deploy:
+  target: production
+  steps:
+    - {name: install, run: "install it", env: {B: step}}
+  check: {run: "check it", attempts: 1}
+  after:
+    steps: [{name: tell, run: "tell it"}]
+  finally:
+    steps: [{name: clean, run: "clean it"}]
+`)
+	rep := runner.NewLineReporter(func(runner.Stream, string) {})
+	defer rep.Close()
+	params := map[string]string{"A": "param", "B": "param", "MIGRATE": "no", "DYMPLOY_TARGET": "evil"}
+	code, err := f.d.Run(context.Background(), deploy.Request{Target: target(), Deploy: d, Event: ev, JobID: "job/1",
+		Record: f.rec, File: f.file, Log: rep, Params: params})
+	if err != nil || code != 0 {
+		t.Fatalf("code=%d err=%v\n%s", code, err, f.log())
+	}
+	phases := map[string]bool{}
+	for _, r := range f.fake.Runs {
+		switch r.Script {
+		case "install it", "check it", "tell it", "clean it":
+		default:
+			continue
+		}
+		phases[r.Script] = true
+		if r.Env["A"] != "param" || r.Env["MIGRATE"] != "no" {
+			t.Errorf("%s: %v", r.Script, r.Env)
+		}
+		if r.Env["DYMPLOY_TARGET"] != "production" {
+			t.Errorf("%s: the variables of dymploy win over a param: %q", r.Script, r.Env["DYMPLOY_TARGET"])
+		}
+		want := "param"
+		if r.Script == "install it" {
+			want = "step"
+		}
+		if r.Env["B"] != want {
+			t.Errorf("%s: B = %q, want %q", r.Script, r.Env["B"], want)
+		}
+	}
+	if len(phases) != 4 {
+		t.Fatalf("phases that ran: %v", phases)
+	}
+}
+
+func TestBuildParamsAreVariablesOfTheRecovery(t *testing.T) {
+	f := newFx(t)
+	f.fake.Handle = func(script string) (int, string, bool) {
+		if script == "install it" {
+			return 1, "", false
+		}
+		return 0, "", false
+	}
+	d := definition(t, `deploy:
+  target: production
+  steps:
+    - {name: install, run: "install it"}
+  steps_undo:
+    - {name: undo, run: "undo it"}
+`)
+	rep := runner.NewLineReporter(func(runner.Stream, string) {})
+	defer rep.Close()
+	_, _ = f.d.Run(context.Background(), deploy.Request{Target: target(), Deploy: d, Event: ev, JobID: "job/1",
+		Record: f.rec, File: f.file, Log: rep, Params: map[string]string{"MIGRATE": "no"}})
+	found := false
+	for _, r := range f.fake.Runs {
+		if r.Script == "undo it" {
+			found = true
+			if r.Env["MIGRATE"] != "no" || r.Env["DYMPLOY_FAILED_PHASE"] != "steps" {
+				t.Errorf("undo env: %v", r.Env)
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("the recovery did not run:\n%s", f.log())
+	}
+}

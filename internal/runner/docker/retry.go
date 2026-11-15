@@ -163,6 +163,6 @@ func (r *Runner) retryDeploy(ctx context.Context, t runner.Task, req deployRetry
 		return runner.Result{}, err
 	}
 	t.Log.System("retrying unfinished destinations with the previous artifact; no build")
-	b := build{r: r, t: t, m: m, ev: ev, id: id}
+	b := build{r: r, t: t, m: m, ev: ev, id: id, params: params.BuildParams}
 	return b.deploy(ctx, targets)
 }

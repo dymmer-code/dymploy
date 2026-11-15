@@ -137,6 +137,11 @@ func (e *Enqueuer) SubmitScoped(ctx context.Context, ev provider.Event, origin j
 		targets = []string{}
 	}
 	params["allowed_targets"] = targets
+	// The values of the build params (backlog dymploy #42) go to the runner's parameters, where the job keeps them for a
+	// retry. The origin that is stored and shown never carries them (job.Origin.ParamValues is not serialized).
+	if len(origin.ParamValues) > 0 {
+		params["build_params"] = origin.ParamValues
+	}
 	raw, err := json.Marshal(params)
 	if err != nil {
 		return job.Job{}, err

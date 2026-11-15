@@ -203,6 +203,11 @@ A successful command is the script's contract, not an independent health guarant
 the target), `DYMPLOY_ARTIFACT_SHA256` and, with `deploy.secrets: true`, `DYMPLOY_SECRETS_FILE`. There are no templates inside the file: use the shell's expansion
 (`"$DYMPLOY_ARTIFACT"`).
 
+An application managed from Dymmer can also give **build params**, with any other name: variables of environment for the build and
+for every phase of the deployment (`steps`, `check`, `after`, `steps_undo` and `finally`). They sit between the file and dymploy: the `build.env`
+of the file is the lowest layer, then the params, then the `env` of the step, and the `DYMPLOY_*` variables always win. A name
+that starts with `DYMPLOY_` cannot be a param. See "Dymmer control plane" in the README.
+
 ## Targets (the server's configuration; they can be split across `config.d/*.yaml`)
 
 ```yaml

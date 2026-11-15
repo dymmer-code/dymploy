@@ -62,6 +62,13 @@ type Origin struct {
 	App        string `json:"app"`
 	Request    string `json:"request,omitempty"`
 	Ref        string `json:"ref"`
+	// ParamNames are the names of the build params this run was given (backlog dymploy #42): the record keeps the
+	// names, never the values.
+	ParamNames []string `json:"params,omitempty"`
+	// ParamValues are those values on their way to the runner's parameters, where the run keeps them so that a retry
+	// uses them again. They are not part of the record (json:"-"): neither the store nor what is shown to the control
+	// plane ever carries them.
+	ParamValues map[string]string `json:"-"`
 }
 
 // Job is one unit of work and its history.

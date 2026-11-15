@@ -64,7 +64,7 @@ func runLifecycleSteps(parent context.Context, conn Conn, r Request, phase strin
 	for i, s := range steps {
 		name := stepName(s.Name, i)
 		r.Log.System(fmt.Sprintf("%s [%d/%d] %s", phase, i+1, len(steps), name))
-		code, err := conn.Run(ctx, s.Run, merge(s.Env, env), r.Log.Stdout(), r.Log.Stderr())
+		code, err := conn.Run(ctx, s.Run, r.stepEnv(s.Env, env), r.Log.Stdout(), r.Log.Stderr())
 		if code != 0 || err != nil {
 			ok = false
 			r.Log.System(fmt.Sprintf("%s %s failed (exit code %d, error %v)", phase, name, code, err))

@@ -214,6 +214,9 @@ type Request struct {
 	Record      artifact.Record
 	File        string // local path of the archive
 	Log         runner.Reporter
+	// Params are the build params of the application for this run (backlog dymploy #42): variables of every phase, below
+	// the env of each step and below dymploy's own variables.
+	Params map[string]string
 }
 
 var unsafe = regexp.MustCompile(`[^A-Za-z0-9_.-]+`)
@@ -316,7 +319,7 @@ func (d *Deployer) Run(parent context.Context, r Request) (result int, runErr er
 	for i, s := range r.Deploy.Steps {
 		name := stepName(s.Name, i)
 		log.System(fmt.Sprintf("[%d/%d] %s", i+1, n, name))
-		code, err := conn.Run(ctx, s.Run, merge(s.Env, env), log.Stdout(), log.Stderr())
+		code, err := conn.Run(ctx, s.Run, r.stepEnv(s.Env, env), log.Stdout(), log.Stderr())
 		if err != nil {
 			return ended(fmt.Errorf("running %q on %s: %w", name, t.Name, err))
 		}
@@ -340,7 +343,7 @@ func (d *Deployer) Run(parent context.Context, r Request) (result int, runErr er
 		for i, s := range r.Deploy.After.Steps {
 			name := stepName(s.Name, i)
 			log.System(fmt.Sprintf("after [%d/%d] %s", i+1, len(r.Deploy.After.Steps), name))
-			code, err := conn.Run(ctx, s.Run, merge(s.Env, env), log.Stdout(), log.Stderr())
+			code, err := conn.Run(ctx, s.Run, r.stepEnv(s.Env, env), log.Stdout(), log.Stderr())
 			if err != nil {
 				return ended(fmt.Errorf("running %q on %s: %w", name, t.Name, err))
 			}
@@ -417,7 +420,7 @@ func (d *Deployer) check(ctx context.Context, conn Conn, r Request, env map[stri
 	c, log := r.Deploy.Check, r.Log
 	for attempt := 1; attempt <= c.Attempts; attempt++ {
 		actx, cancel := context.WithTimeout(ctx, c.Timeout.D())
-		code, err := conn.Run(actx, c.Run, env, log.Stdout(), log.Stderr())
+		code, err := conn.Run(actx, c.Run, merge(r.Params, env), log.Stdout(), log.Stderr())
 		cancel()
 		switch {
 		case ctx.Err() != nil:
@@ -458,6 +461,12 @@ func (r Request) baseEnv(remote string) map[string]string {
 		e["DYMPLOY_TAG"] = ev.Tag
 	}
 	return e
+}
+
+// stepEnv is what a command of the deployment gets: the params of the application, then the env of its step, then the
+// variables dymploy sets, which always win.
+func (r Request) stepEnv(step, reserved map[string]string) map[string]string {
+	return merge(merge(r.Params, step), reserved)
 }
 
 // merge returns a copy of base overridden by over: the variables dymploy provides always win.

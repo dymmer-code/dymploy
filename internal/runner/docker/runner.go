@@ -15,6 +15,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
 	"time"
 
@@ -146,7 +147,10 @@ func (r *Runner) Run(ctx context.Context, t runner.Task) (runner.Result, error) 
 		return runner.Result{ExitCode: ExitBadManifest}, nil
 	}
 
-	b := &build{r: r, t: t, m: m, ev: ev, dir: dir, id: safe(t.JobID), limits: limits, cacheScope: params.CacheScope}
+	b := &build{r: r, t: t, m: m, ev: ev, dir: dir, id: safe(t.JobID), limits: limits, cacheScope: params.CacheScope, params: params.BuildParams}
+	if names := sortedNames(params.BuildParams); len(names) > 0 {
+		log.System("build params: " + strings.Join(names, ", ")) // the names, never the values
+	}
 	if b.id == "" {
 		return runner.Result{}, errors.New("the task has no usable job id")
 	}
@@ -182,7 +186,17 @@ type build struct {
 	id  string
 
 	limits     effective
-	cacheScope string // ScopeRepository or ScopeBranch
+	cacheScope string            // ScopeRepository or ScopeBranch
+	params     map[string]string // the build params of the application for this run (backlog dymploy #42)
+}
+
+func sortedNames(m map[string]string) []string {
+	names := make([]string, 0, len(m))
+	for n := range m {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	return names
 }
 
 func (b *build) env() map[string]string {
@@ -304,7 +318,7 @@ func (b *build) deploy(ctx context.Context, targets []deploy.Target) (runner.Res
 		return runner.Result{}, err
 	}
 	out, err := b.r.cfg.Deployer.RunMany(ctx, deploy.Request{
-		Deploy: b.m.Deploy, Event: b.ev, JobID: b.t.JobID, Record: rec, File: file, Log: b.t.Log,
+		Deploy: b.m.Deploy, Event: b.ev, JobID: b.t.JobID, Record: rec, File: file, Log: b.t.Log, Params: b.params,
 	}, targets, func(out deploy.Outcome) error {
 		out.ArtifactJob = b.id
 		data, _ := json.Marshal(out)
@@ -380,7 +394,8 @@ func (b *build) cacheMounts() ([]cacheMount, func(), error) {
 func (b *build) step(ctx context.Context, i int, s manifest.Step, image string, caches []cacheMount) (int, error) {
 	eng, log := b.r.cfg.Engine, b.t.Log
 	env := map[string]string{}
-	for _, layer := range []map[string]string{b.m.Build.Env, s.Env, b.env()} { // later layers win
+	// later layers win: the repository's build.env, the params of the application, the env of the step, dymploy's own
+	for _, layer := range []map[string]string{b.m.Build.Env, b.params, s.Env, b.env()} {
 		for k, v := range layer {
 			env[k] = v
 		}

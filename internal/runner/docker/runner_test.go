@@ -35,6 +35,7 @@ type rig struct {
 	run      *docker.Runner
 	mu       sync.Mutex
 	lines    []string
+	params   string // the runner's parameters of the job, as the queue stores them
 }
 
 func newRig(t *testing.T, manifest string) *rig {
@@ -73,7 +74,11 @@ func (r *rig) do(ctx context.Context) (runner.Result, error) {
 		r.mu.Unlock()
 	})
 	defer rep.Close()
-	return r.run.Run(ctx, runner.Task{JobID: "job-1", Name: "github/acme/app", Kind: docker.Kind, Log: rep})
+	t := runner.Task{JobID: "job-1", Name: "github/acme/app", Kind: docker.Kind, Log: rep}
+	if r.params != "" {
+		t.Params = json.RawMessage(r.params)
+	}
+	return r.run.Run(ctx, t)
 }
 
 func (r *rig) log() string {
@@ -737,5 +742,64 @@ func TestRetryRefusesChangedIdentityOrTarget(t *testing.T) {
 				t.Fatal("unsafe retry accepted")
 			}
 		})
+	}
+}
+
+// Backlog dymploy #42: the build params of the application reach the build and the deployment.
+func TestBuildParamsAreLayeredBetweenTheManifestAndTheStep(t *testing.T) {
+	r := newRig(t, `version: 1
+build:
+  image: {from: "alpine:3"}
+  env: {A: base, B: base, C: base}
+  steps:
+    - {name: one, run: "true", env: {B: step}}
+artifact: {name: app, paths: [out/app]}
+`)
+	r.params = `{"build_params":{"A":"param","B":"param","VITE_API_URL":"https://dev.example","EMPTY":""}}`
+	r.eng.Script = func(docker.ContainerSpec) dockertest.Behavior {
+		return dockertest.Behavior{Effect: writeOut("out/app")}
+	}
+	if res, err := r.do(context.Background()); err != nil || res.ExitCode != 0 {
+		t.Fatalf("%+v %v\n%s", res, err, r.log())
+	}
+	c := r.eng.Created[0]
+	if c.Env["A"] != "param" {
+		t.Errorf("a param of the application beats build.env of the repository: %q", c.Env["A"])
+	}
+	if c.Env["B"] != "step" {
+		t.Errorf("the env of the step beats the params: %q", c.Env["B"])
+	}
+	if c.Env["C"] != "base" || c.Env["VITE_API_URL"] != "https://dev.example" {
+		t.Errorf("env: %v", c.Env)
+	}
+	if v, ok := c.Env["EMPTY"]; !ok || v != "" {
+		t.Errorf("a param with no value reaches the build empty: %q %v", v, ok)
+	}
+	if c.Env["DYMPLOY_COMMIT"] != commit {
+		t.Errorf("the variables of dymploy stay: %v", c.Env)
+	}
+	if strings.Contains(r.log(), "dev.example") {
+		t.Errorf("the log says the names, never the values:\n%s", r.log())
+	}
+}
+
+func TestBuildParamsReachTheDeploymentSteps(t *testing.T) {
+	r := newDeployRig(t, withDeploy, true)
+	r.params = `{"build_params":{"MIGRATE":"no","VITE_API_URL":"https://dev.example"}}`
+	if res, err := r.do(context.Background()); err != nil || res.ExitCode != 0 {
+		t.Fatalf("%+v %v\n%s", res, err, r.log())
+	}
+	seen := map[string]bool{}
+	for _, run := range r.remote.Runs {
+		if run.Script != "install it" && run.Script != "probe" {
+			continue
+		}
+		seen[run.Script] = true
+		if run.Env["MIGRATE"] != "no" || run.Env["VITE_API_URL"] != "https://dev.example" || run.Env["DYMPLOY_TARGET"] != "production" {
+			t.Errorf("%s: %v", run.Script, run.Env)
+		}
+	}
+	if !seen["install it"] || !seen["probe"] {
+		t.Fatalf("the steps and the health check did not run: %v", seen)
 	}
 }

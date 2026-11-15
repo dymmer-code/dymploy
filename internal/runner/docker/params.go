@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/dymmer-code/dymploy/internal/buildparam"
 	"github.com/dymmer-code/dymploy/internal/manifest"
 )
 
@@ -15,6 +16,9 @@ import (
 type Params struct {
 	// AllowedTargets narrows an app job to locally accepted targets; nil leaves ordinary jobs unchanged.
 	AllowedTargets []string `json:"allowed_targets"`
+	// BuildParams are the variables of environment the application gives to this run (backlog dymploy #42): the build and the
+	// deployment get them below the env of each step and below dymploy's own variables.
+	BuildParams map[string]string `json:"build_params"`
 	// Depth and Submodules are for the clone that precedes the build. Submodules are refused: a build
 	// could alter the git directories of its submodules and have the daemon run what it planted.
 	Depth      int  `json:"depth"`
@@ -55,6 +59,9 @@ func ParseParams(raw json.RawMessage) (Params, error) {
 	}
 	if p.Submodules {
 		return Params{}, fmt.Errorf("the docker runner's params are invalid: submodules are not supported (a build could alter the git directories of its submodules)")
+	}
+	if err := buildparam.ValidValues(p.BuildParams); err != nil {
+		return Params{}, fmt.Errorf("the docker runner's params are invalid: build_params: %w", err)
 	}
 	switch p.CacheScope {
 	case "":

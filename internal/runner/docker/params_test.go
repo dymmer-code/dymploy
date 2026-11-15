@@ -139,3 +139,19 @@ func TestResolveNoFile(t *testing.T) {
 		t.Fatalf("%v", err)
 	}
 }
+
+func TestParamsBuildParams(t *testing.T) {
+	p, err := ParseParams([]byte(`{"build_params":{"VITE_API_URL":"https://dev.example","MIGRATE":""}}`))
+	if err != nil || p.BuildParams["VITE_API_URL"] != "https://dev.example" || p.BuildParams["MIGRATE"] != "" || len(p.BuildParams) != 2 {
+		t.Fatalf("%+v %v", p, err)
+	}
+	for name, raw := range map[string]string{
+		"a name that is dymploy's":   `{"build_params":{"DYMPLOY_COMMIT":"x"}}`,
+		"a name that is no variable": `{"build_params":{"A-B":"x"}}`,
+		"a huge value":               `{"build_params":{"A":"` + strings.Repeat("x", 5000) + `"}}`,
+	} {
+		if _, err := ParseParams([]byte(raw)); err == nil {
+			t.Errorf("%s accepted", name)
+		}
+	}
+}

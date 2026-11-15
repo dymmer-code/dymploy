@@ -111,6 +111,7 @@ cd my-repository
 dymploy validate                                  # the file is well formed
 dymploy try                                       # build and pack it here, like a job would
 dymploy try --deploy --config etc/config.yaml     # and deliver it to the target the file names
+dymploy try --params-file params.env              # with the build params an application would give (NAME=VALUE lines)
 ```
 
 `dymploy try` needs no webhook, GitHub App, daemon or clone: it takes what git tracks in the directory plus your uncommitted
@@ -498,6 +499,17 @@ Once connected, and every ten minutes, dymploy tells the control plane what it c
 the repositories that may deploy to them, with the branches and, when the GitHub App is configured, the installation that
 covers each one. It carries no key, path or secret and grants nothing: the control plane can only choose among those
 targets, and every definition still has to be accepted locally.
+
+An app definition may carry **build params**: environment variables (`build_params`: a name and an optional default
+each) that the application's runs are given, in the build and in every phase of the deployment. They are public values
+(for example `VITE_API_URL`, which ends up in a bundle), not secrets: a secret still comes from the target's secrets source.
+Any name is valid except one that starts with `DYMPLOY_`, which is reserved. A webhook has no one to ask, so it uses the
+defaults (an empty value when there is none); a run started from Dymmer carries the values a person gave, and only for params
+the definition declares, at most 64 params and 4 KiB per value. A variable has this precedence, from lowest: `build.env` of
+the repository, the params of the application, the `env` of the step, and dymploy's own `DYMPLOY_*` variables. A person accepts
+the **names** of the params (adding or renaming one asks again, as for any change of the definition); a default or a value
+is not part of what is accepted. The log and the record of a job name the params, never their values; the values are kept
+with the job, so `dymploy retry` uses them again.
 
 Review each downloaded app definition and accept it locally. `dymploy apps accept APP_UUID` is the command for a
 person: it asks about each thing the application wants to do (the repository, its branches or tags, the environment, and

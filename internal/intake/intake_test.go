@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/dymmer-code/dymploy/internal/job"
@@ -197,5 +198,44 @@ func TestWebhookScopeAddsProvenanceWithoutChangingUnmatchedJobs(t *testing.T) {
 	e.WithScope(func(provider.Event) (*job.Origin, []string) { return nil, nil })
 	if err := e.Enqueue(context.Background(), ev); err != nil || s.got.Origin != nil {
 		t.Fatal(s.got, err)
+	}
+}
+
+func TestScopedSubmissionHandsTheBuildParamsToTheRunnerWithoutRecordingTheValues(t *testing.T) {
+	s := &submitter{}
+	origin := job.Origin{Source: "builder", App: "app", Ref: "refs/heads/main",
+		ParamNames: []string{"MIGRATE", "VITE_API_URL"}, ParamValues: map[string]string{"MIGRATE": "no", "VITE_API_URL": "https://dev.example"}}
+	enq := New(s, "docker", json.RawMessage(`{"limits":{"memory":"2g"}}`))
+	if _, err := enq.SubmitScoped(context.Background(), ev, origin, []string{"rowan"}); err != nil {
+		t.Fatal(err)
+	}
+	var params struct {
+		BuildParams map[string]string `json:"build_params"`
+		Limits      struct {
+			Memory string `json:"memory"`
+		} `json:"limits"`
+	}
+	if err := json.Unmarshal(s.got.Params, &params); err != nil {
+		t.Fatal(err)
+	}
+	if params.BuildParams["MIGRATE"] != "no" || params.BuildParams["VITE_API_URL"] != "https://dev.example" || params.Limits.Memory != "2g" {
+		t.Fatalf("params: %s", s.got.Params)
+	}
+	raw, _ := json.Marshal(s.got.Origin)
+	if strings.Contains(string(raw), "dev.example") || !strings.Contains(string(raw), "VITE_API_URL") {
+		t.Fatalf("the origin keeps the names and never the values: %s", raw)
+	}
+}
+
+func TestScopedSubmissionWithoutBuildParamsAddsNothing(t *testing.T) {
+	s := &submitter{}
+	origin := job.Origin{Source: "builder", App: "app", Ref: "refs/heads/main", ParamValues: map[string]string{}}
+	if _, err := New(s, "docker", nil).SubmitScoped(context.Background(), ev, origin, nil); err != nil {
+		t.Fatal(err)
+	}
+	var params map[string]any
+	_ = json.Unmarshal(s.got.Params, &params)
+	if _, ok := params["build_params"]; ok {
+		t.Fatalf("an application with no params leaves the runner's parameters as they were: %s", s.got.Params)
 	}
 }

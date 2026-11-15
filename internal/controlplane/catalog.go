@@ -40,21 +40,34 @@ type Target struct {
 	KnownHostsRef string   `json:"known_hosts_ref"`
 	SecretsRef    string   `json:"secrets_ref"`
 }
+
+// BuildParam is a variable of environment the application's runs are given (backlog dymploy #42). The name is what a person
+// accepts; the default is the value a webhook uses, and a person starting a run by hand may give another one.
+type BuildParam struct {
+	Name    string `json:"name"`
+	Default string `json:"default,omitempty"`
+}
 type Application struct {
-	ID          string     `json:"id"`
-	ProjectID   string     `json:"project_id"`
-	OwnerID     string     `json:"owner_id"`
-	Environment string     `json:"environment"`
-	Repository  Repository `json:"repository"`
-	Targets     []Target   `json:"targets"`
+	ID          string       `json:"id"`
+	ProjectID   string       `json:"project_id"`
+	OwnerID     string       `json:"owner_id"`
+	Environment string       `json:"environment"`
+	Repository  Repository   `json:"repository"`
+	Targets     []Target     `json:"targets"`
+	BuildParams []BuildParam `json:"build_params,omitempty"`
 }
 
 // Digest is what a person accepts. The addresses of a host are left out: they come from a daemon that reports them as they
-// change, and they only help to recognise the machine, so a new one must not take back an approval.
+// change, and they only help to recognise the machine, so a new one must not take back an approval. The same goes for the
+// default values of the build params: their names are accepted, so adding or renaming one asks again, but a new value does not.
 func (a Application) Digest() string {
 	a.Targets = slices.Clone(a.Targets)
 	for i := range a.Targets {
 		a.Targets[i].Addresses = nil
+	}
+	a.BuildParams = slices.Clone(a.BuildParams)
+	for i := range a.BuildParams {
+		a.BuildParams[i].Default = ""
 	}
 	b, _ := json.Marshal(a)
 	sum := sha256.Sum256(b)

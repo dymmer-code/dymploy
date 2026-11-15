@@ -1,8 +1,10 @@
 package cmd
 
 import (
+	"bufio"
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -18,6 +20,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/dymmer-code/dymploy/internal/buildparam"
 	"github.com/dymmer-code/dymploy/internal/config"
 	"github.com/dymmer-code/dymploy/internal/deploy"
 	"github.com/dymmer-code/dymploy/internal/deploy/s3store"
@@ -30,7 +33,7 @@ import (
 )
 
 func newTryCmd() *cobra.Command {
-	var configPath, name, ref, out string
+	var configPath, name, ref, out, paramsFile string
 	var doDeploy, keep bool
 	c := &cobra.Command{
 		Use:   "try [directory]",
@@ -52,7 +55,7 @@ It is for writing and checking a dymploy.yaml. It needs Docker, like the daemon.
 			ctx, stop := signal.NotifyContext(c.Context(), os.Interrupt, syscall.SIGTERM)
 			defer stop()
 			return runTry(ctx, c.OutOrStdout(), tryOptions{
-				dir: dir, configPath: configPath, name: name, ref: ref, out: out, deploy: doDeploy, keep: keep,
+				dir: dir, configPath: configPath, name: name, ref: ref, out: out, deploy: doDeploy, keep: keep, paramsFile: paramsFile,
 			})
 		},
 	}
@@ -62,11 +65,13 @@ It is for writing and checking a dymploy.yaml. It needs Docker, like the daemon.
 	c.Flags().StringVar(&out, "out", "", "where artifacts and caches are kept (default: under the user cache directory)")
 	c.Flags().BoolVar(&doDeploy, "deploy", false, "also deliver the artifact to the target the definition names")
 	c.Flags().BoolVar(&keep, "keep", false, "keep the throw-away copy of the sources, to look at what was built")
+	c.Flags().StringVar(&paramsFile, "params-file", "", "file of NAME=VALUE lines: the build params the run gets, as an application would give them")
 	return c
 }
 
 type tryOptions struct {
 	dir, configPath, name, ref, out string
+	paramsFile                      string
 	deploy, keep                    bool
 }
 
@@ -183,6 +188,10 @@ func copyFile(src, dst string, mode os.FileMode) error {
 }
 
 func runTry(ctx context.Context, w io.Writer, o tryOptions) error {
+	buildParams, err := readParamsFile(o.paramsFile)
+	if err != nil {
+		return err
+	}
 	engine, err := docker.NewCLI("")
 	if err != nil {
 		return err
@@ -250,6 +259,9 @@ func runTry(ctx context.Context, w io.Writer, o tryOptions) error {
 	if cfg.Runner.Kind == docker.Kind {
 		params = cfg.Runner.ParamsJSON()
 	}
+	if params, err = withBuildParams(params, buildParams); err != nil {
+		return err
+	}
 
 	id := "try-" + strconv.FormatInt(time.Now().Unix(), 10)
 	fmt.Fprintf(w, "# trying %s (%s at %.12s); artifacts and caches under %s\n", ev.Provider+"/"+ev.FullName, ev.Branch, ev.Commit, root)
@@ -270,4 +282,72 @@ func runTry(ctx context.Context, w io.Writer, o tryOptions) error {
 	}
 	fmt.Fprintln(w, "# the run succeeded")
 	return nil
+}
+
+// readParamsFile reads the build params of a try (backlog dymploy #42); no file means none.
+func readParamsFile(path string) (map[string]string, error) {
+	if path == "" {
+		return nil, nil
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	m, err := parseParamsFile(f)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	return m, nil
+}
+
+// parseParamsFile reads NAME=VALUE lines. Blank lines and lines that start with # are skipped, the spaces around the name and
+// the value are not part of them, and a value in matching single or double quotes loses them. A name that is not allowed (see
+// package buildparam), a name given twice, or a line with no = is an error that says the line.
+func parseParamsFile(r io.Reader) (map[string]string, error) {
+	out := map[string]string{}
+	sc := bufio.NewScanner(r)
+	for n := 1; sc.Scan(); n++ {
+		line := strings.TrimSpace(sc.Text())
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		name, value, ok := strings.Cut(line, "=")
+		if !ok {
+			return nil, fmt.Errorf("line %d: expected NAME=VALUE", n)
+		}
+		name, value = strings.TrimSpace(name), strings.TrimSpace(value)
+		if len(value) >= 2 && (value[0] == '"' || value[0] == '\'') && value[len(value)-1] == value[0] {
+			value = value[1 : len(value)-1]
+		}
+		if err := buildparam.ValidName(name); err != nil {
+			return nil, fmt.Errorf("line %d: %w", n, err)
+		}
+		if _, dup := out[name]; dup {
+			return nil, fmt.Errorf("line %d: %q is given twice", n, name)
+		}
+		out[name] = value
+	}
+	if err := sc.Err(); err != nil {
+		return nil, err
+	}
+	if err := buildparam.ValidValues(out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// withBuildParams adds the build params to the parameters of the docker runner, keeping everything else in them.
+func withBuildParams(raw []byte, values map[string]string) ([]byte, error) {
+	if len(values) == 0 {
+		return raw, nil
+	}
+	p := map[string]any{}
+	if len(bytes.TrimSpace(raw)) > 0 {
+		if err := json.Unmarshal(raw, &p); err != nil {
+			return nil, err
+		}
+	}
+	p["build_params"] = values
+	return json.Marshal(p)
 }
