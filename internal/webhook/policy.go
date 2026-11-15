@@ -19,21 +19,50 @@ type Rule struct {
 	Branches      []string // patterns for branch pushes; "*" matches every branch, including feature/x
 	Tags          []string // patterns for tag pushes; empty means tags are not built
 	Installations []int64  // if not empty, the event must come from one of these installations
+	// ManualOnly makes the rule apply to jobs started by hand and not to webhooks (backlog dymploy #43): an event that only
+	// manual-only rules allow is ignored, while dymploy queue still accepts it.
+	ManualOnly bool
 }
 
 // Policy is a list of rules; an event is allowed when at least one rule allows it.
 type Policy struct{ Rules []Rule }
 
 // Allow reports whether the event may start a job. When it may not, the second value says why
-// (for the log; it is never sent to the caller).
+// (for the log; it is never sent to the caller). It is the question for every way of starting a job, a webhook or
+// a person.
 func (p Policy) Allow(ev *provider.Event) (bool, string) {
+	rules, reason := p.allowing(ev)
+	if len(rules) > 0 {
+		return true, ""
+	}
+	return false, reason
+}
+
+// ManualOnly says whether the policy allows the event but only through rules that are for jobs started by hand, so a
+// webhook must ignore it (backlog dymploy #43). An event nothing allows is not manual-only: it is refused.
+func (p Policy) ManualOnly(ev *provider.Event) bool {
+	rules, _ := p.allowing(ev)
+	if len(rules) == 0 {
+		return false
+	}
+	for _, r := range rules {
+		if !r.ManualOnly {
+			return false
+		}
+	}
+	return true
+}
+
+// allowing returns the rules that allow the event, or why none does.
+func (p Policy) allowing(ev *provider.Event) ([]Rule, string) {
 	if len(p.Rules) == 0 {
-		return false, "no rules configured (default deny)"
+		return nil, "no rules configured (default deny)"
 	}
 	if ev.Branch == "" && ev.Tag == "" {
-		return false, fmt.Sprintf("ref %q is neither a branch nor a tag", ev.Ref)
+		return nil, fmt.Sprintf("ref %q is neither a branch nor a tag", ev.Ref)
 	}
 	reason := "no rule for " + ev.Provider + " " + ev.Owner
+	var out []Rule
 	for _, r := range p.Rules {
 		if r.Provider != ev.Provider || !strings.EqualFold(r.Owner, ev.Owner) {
 			continue
@@ -48,10 +77,10 @@ func (p Policy) Allow(ev *provider.Event) (bool, string) {
 		case ev.Tag != "" && !matchAny(r.Tags, ev.Tag):
 			reason = "tag " + ev.Tag + " not allowed"
 		default:
-			return true, ""
+			out = append(out, r)
 		}
 	}
-	return false, reason
+	return out, reason
 }
 
 func matchAny(patterns []string, s string) bool {

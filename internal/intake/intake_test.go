@@ -239,3 +239,24 @@ func TestScopedSubmissionWithoutBuildParamsAddsNothing(t *testing.T) {
 		t.Fatalf("an application with no params leaves the runner's parameters as they were: %s", s.got.Params)
 	}
 }
+
+func TestAnEventForManualOnlyApplicationsIsIgnoredBeforeAnythingElse(t *testing.T) {
+	s := &submitter{}
+	asked := false
+	e := New(s, "docker", nil).
+		Fresh(func(context.Context, provider.Event) error { asked = true; return nil }).
+		WithManual(func(provider.Event) bool { return true })
+	if err := e.Enqueue(context.Background(), ev); !errors.Is(err, webhook.ErrManualOnly) {
+		t.Fatalf("%v", err)
+	}
+	if asked || s.got.Kind != "" {
+		t.Fatal("the provider was asked, or a job was submitted, for an event that is ignored")
+	}
+	e.WithManual(func(provider.Event) bool { return false })
+	if err := e.Enqueue(context.Background(), ev); err != nil || s.got.Kind != "docker" {
+		t.Fatal(s.got, err)
+	}
+	if _, err := e.Submit(context.Background(), ev); err != nil {
+		t.Fatal("a person submitting by hand is never held back:", err)
+	}
+}

@@ -106,7 +106,7 @@ func newServeCmd(version string) *cobra.Command {
 						return jobs.enqueue(ctx, control.EnqueueRequest{Repo: a.RepositoryName(), Ref: origin.Ref}, &origin, a.TargetNames(), a.Repository.InstallationIDs)
 					},
 				}
-				enq.WithScope(service.Associate)
+				enq.WithScope(service.Associate).WithManual(service.ManualOnly)
 				client := &controlplane.Client{URL: cfg.ControlPlane.URL, TokenFile: cfg.ControlPlane.TokenFile, Service: service, Log: log,
 					Inventory: func(ctx context.Context) any {
 						return controlplane.BuildInventory(ctx, cfg, installationResolver(providers), nil)
@@ -311,7 +311,8 @@ func applyTargets(cfg *config.Config, remote deploy.Remote, store deploy.Store, 
 func rulesOf(in []config.PolicyRule) []webhook.Rule {
 	rules := make([]webhook.Rule, len(in))
 	for i, r := range in {
-		rules[i] = webhook.Rule(r)
+		rules[i] = webhook.Rule{Provider: r.Provider, Owner: r.Owner, Repositories: r.Repositories, Branches: r.Branches,
+			Tags: r.Tags, Installations: r.Installations, ManualOnly: r.Webhook != nil && !*r.Webhook}
 	}
 	return rules
 }

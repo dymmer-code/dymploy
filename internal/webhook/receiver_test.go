@@ -358,3 +358,36 @@ func TestAShuttingDownQueueIs503WithAMessageAndTheRetryIsAccepted(t *testing.T) 
 		t.Fatalf("the same delivery, once dymploy is back, is not a duplicate: %d", w.Code)
 	}
 }
+
+func TestAWebhookForARuleOnlyForManualJobsIsIgnoredWith200(t *testing.T) {
+	f := newFixture(t)
+	f.rc.SetPolicy(Policy{Rules: []Rule{{Provider: "fake", Owner: "acme", Repositories: []string{"app"}, Branches: []string{"main"}, ManualOnly: true}}})
+	w := f.postFake(fakeBody("m1", "refs/heads/main"))
+	if w.Code != 200 || status(t, w) != "ignored" {
+		t.Fatalf("%d %s", w.Code, w.Body)
+	}
+	if f.q.count() != 0 {
+		t.Fatal("a manual-only event reached the queue")
+	}
+	if ok, _ := f.rc.Allowed(&provider.Event{Provider: "fake", Owner: "acme", Repo: "app", Branch: "main"}); !ok {
+		t.Fatal("a person starting it by hand passes the same policy")
+	}
+	if !strings.Contains(f.logs.String(), "manual only") {
+		t.Fatalf("the log says why: %s", f.logs)
+	}
+	if strings.Contains(w.Body.String(), "manual") {
+		t.Fatal("the answer never says why")
+	}
+}
+
+func TestTheEnqueuerCanIgnoreAnEventBecauseItsApplicationIsManualOnly(t *testing.T) {
+	f := newFixture(t)
+	f.q.err = ErrManualOnly
+	w := f.postFake(fakeBody("m2", "refs/heads/main"))
+	if w.Code != 200 || status(t, w) != "ignored" {
+		t.Fatalf("%d %s", w.Code, w.Body)
+	}
+	if f.q.count() != 0 {
+		t.Fatal("queued")
+	}
+}

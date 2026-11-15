@@ -260,3 +260,21 @@ func TestEventSinkConfiguration(t *testing.T) {
 		}
 	}
 }
+
+func TestAPolicyRuleCanBeForManualJobsOnly(t *testing.T) {
+	hook := "webhooks:\n  github:\n    secret_file: /s\n"
+	c, err := Load(write(t, hook+"policy:\n  - {provider: github, owner: a, repositories: [x], branches: [master], webhook: false}\n  - {provider: github, owner: a, repositories: [x], branches: [develop]}\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Policy[0].Webhook == nil || *c.Policy[0].Webhook || c.Policy[1].Webhook != nil {
+		t.Fatalf("%+v", c.Policy)
+	}
+}
+
+func TestTheRepositoriesATargetAcceptsHaveNoWebhookSetting(t *testing.T) {
+	body := "webhooks:\n  github:\n    secret_file: /s\ntargets:\n  rowan:\n    host: h\n    user: u\n    key_file: /k\n    known_hosts: /kh\n    allow:\n      - {provider: github, owner: a, repositories: [x], branches: [main], webhook: false}\n"
+	if _, err := Load(write(t, body)); err == nil || !strings.Contains(err.Error(), "webhook") {
+		t.Fatalf("a target's allow is not about webhooks: %v", err)
+	}
+}

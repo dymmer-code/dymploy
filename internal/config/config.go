@@ -208,6 +208,9 @@ type PolicyRule struct {
 	Branches      []string `yaml:"branches"`
 	Tags          []string `yaml:"tags"`
 	Installations []int64  `yaml:"installations"`
+	// Webhook says whether a webhook may start jobs through this rule (backlog dymploy #43). Absent means yes; false makes
+	// the rule for jobs started by hand only (dymploy queue, the control plane). Only `policy` rules take it.
+	Webhook *bool `yaml:"webhook"`
 }
 
 // Default returns the configuration used for every field the file leaves out.
@@ -429,6 +432,9 @@ func (c *Config) validateTargets() error {
 			return fmt.Errorf("%s.secrets: %w", p, err)
 		}
 		for i, r := range t.Allow {
+			if r.Webhook != nil {
+				return fmt.Errorf("%s.allow[%d]: webhook is for policy rules, not for the repositories a target accepts", p, i)
+			}
 			if err := r.validate(c.Webhooks); err != nil {
 				return fmt.Errorf("%s.allow[%d]: %w", p, i, err)
 			}
@@ -456,6 +462,9 @@ func (t TargetConfig) validateS3(p string, webhooks map[string]WebhookConfig) er
 		return fmt.Errorf("%s.allow is required: say which repositories may deploy here", p)
 	}
 	for i, r := range t.Allow {
+		if r.Webhook != nil {
+			return fmt.Errorf("%s.allow[%d]: webhook is for policy rules, not for the repositories a target accepts", p, i)
+		}
 		if err := r.validate(webhooks); err != nil {
 			return fmt.Errorf("%s.allow[%d]: %w", p, i, err)
 		}

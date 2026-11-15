@@ -26,6 +26,10 @@ var ErrShuttingDown = errors.New("dymploy is shutting down")
 // points: a delivery that arrives late, out of order or replayed must not build old code.
 var ErrStale = errors.New("the commit is no longer the tip of its branch or tag")
 
+// ErrManualOnly is what the enqueuer returns when the event belongs to applications that only run when a person starts
+// them (backlog dymploy #43). Like a stale one, it is answered 200 and kept as seen: retrying it would change nothing.
+var ErrManualOnly = errors.New("the application only runs when started by hand")
+
 // ErrCannotVerify is returned when the check above could not be made (the provider did not answer). The
 // event is not queued; the provider can deliver it again.
 var ErrCannotVerify = errors.New("could not verify that the commit is still the tip")
@@ -144,6 +148,11 @@ func (rc *Receiver) serve(w http.ResponseWriter, r *http.Request) {
 		log.Warn("webhook refused", "reason", why)
 		return
 	}
+	if rc.policy().ManualOnly(ev) {
+		reply(w, http.StatusOK, "ignored")
+		log.Info("webhook ignored", "why", "manual only")
+		return
+	}
 	if !rc.Dedupe.Claim(ev.Provider, ev.DeliveryID) {
 		reply(w, http.StatusOK, "duplicate")
 		log.Info("webhook ignored", "why", "duplicate delivery")
@@ -168,6 +177,9 @@ func (rc *Receiver) serve(w http.ResponseWriter, r *http.Request) {
 		// Answered 200 and kept as seen: it is not a failure of the sender and it must not be retried.
 		reply(w, http.StatusOK, "stale")
 		log.Info("webhook ignored", "why", "the commit is not the tip any more", "commit", short(ev.Commit))
+	case errors.Is(err, ErrManualOnly):
+		reply(w, http.StatusOK, "ignored")
+		log.Info("webhook ignored", "why", "manual only")
 	case errors.Is(err, ErrCannotVerify):
 		rc.Dedupe.Release(ev.Provider, ev.DeliveryID)
 		w.Header().Set("Retry-After", "30")

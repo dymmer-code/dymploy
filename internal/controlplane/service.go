@@ -162,14 +162,14 @@ func (s *Service) handle(ctx context.Context, c Command) (any, error) {
 	return nil, fmt.Errorf("unsupported command")
 }
 
-// Associate identifies only unambiguous, locally accepted webhook builds.
-// A control-plane outage does not disable ordinary local webhook processing.
-func (s *Service) Associate(ev provider.Event) (*job.Origin, []string) {
+// matching returns the applications a webhook event could belong to: locally accepted, usable, and for that repository,
+// ref and installation.
+func (s *Service) matching(ev provider.Event) []Application {
 	apps, err := s.Catalog.Applications()
 	if err != nil {
-		return nil, nil
+		return nil
 	}
-	var matched *Application
+	var out []Application
 	for _, a := range apps {
 		if a.RepositoryName() != ev.Provider+"/"+ev.FullName || !a.AllowsRef(ev.Ref) {
 			continue
@@ -184,6 +184,35 @@ func (s *Service) Associate(ev provider.Event) (*job.Origin, []string) {
 			continue
 		}
 		if a.ValidateBuildParams() != nil {
+			continue
+		}
+		out = append(out, a)
+	}
+	return out
+}
+
+// ManualOnly says whether a webhook event is for applications that only run when a person starts them (backlog
+// dymploy #43): some accepted application matches and none of them wants webhooks. Then the event is ignored, instead of
+// being built as one that belongs to no application. An application that does want webhooks is not held back by a
+// manual-only one sharing its repository.
+func (s *Service) ManualOnly(ev provider.Event) bool {
+	manual := false
+	for _, a := range s.matching(ev) {
+		if !a.ManualOnly {
+			return false
+		}
+		manual = true
+	}
+	return manual
+}
+
+// Associate identifies only unambiguous, locally accepted webhook builds.
+// A control-plane outage does not disable ordinary local webhook processing.
+// An application that is manual-only never takes part: a webhook does not start it, nor is it ambiguous with another.
+func (s *Service) Associate(ev provider.Event) (*job.Origin, []string) {
+	var matched *Application
+	for _, a := range s.matching(ev) {
+		if a.ManualOnly {
 			continue
 		}
 		if matched != nil {

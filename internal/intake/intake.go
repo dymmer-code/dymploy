@@ -24,6 +24,7 @@ type Submitter interface {
 // Enqueuer implements webhook.Enqueuer on top of a queue.
 type Enqueuer struct {
 	scope  func(provider.Event) (*job.Origin, []string)
+	manual func(provider.Event) bool
 	sub    Submitter
 	kind   string
 	params json.RawMessage
@@ -77,6 +78,10 @@ func New(sub Submitter, kind string, params json.RawMessage) *Enqueuer {
 // Enqueue implements webhook.Enqueuer. Jobs are named after the repository, so two pushes to the
 // same repository never run at the same time. The whole event travels as the job's opaque input.
 func (e *Enqueuer) Enqueue(ctx context.Context, ev provider.Event) error {
+	// Before anything is asked of the provider: an event for applications that only run by hand is ignored (dymploy #43).
+	if e.manual != nil && e.manual(ev) {
+		return webhook.ErrManualOnly
+	}
 	if e.fresh != nil {
 		if err := e.fresh(ctx, ev); err != nil {
 			return err
@@ -151,6 +156,13 @@ func (e *Enqueuer) SubmitScoped(ctx context.Context, ev provider.Event, origin j
 		return job.Job{}, err
 	}
 	return e.sub.Submit(ctx, queue.Request{Name: ev.Provider + "/" + ev.FullName, Kind: e.kind, Params: raw, Input: input, Origin: &origin})
+}
+
+// WithManual makes Enqueue ignore the events fn says belong only to applications that run when a person starts them.
+// Configure before starting intake.
+func (e *Enqueuer) WithManual(fn func(provider.Event) bool) *Enqueuer {
+	e.manual = fn
+	return e
 }
 
 // WithScope adds app provenance to matching webhook jobs. Configure before starting intake.

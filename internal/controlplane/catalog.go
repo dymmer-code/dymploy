@@ -55,6 +55,9 @@ type Application struct {
 	Repository  Repository   `json:"repository"`
 	Targets     []Target     `json:"targets"`
 	BuildParams []BuildParam `json:"build_params,omitempty"`
+	// ManualOnly makes the application run only when a person starts it (the control plane's Deploy, dymploy queue): a
+	// webhook for its repository and refs is ignored (backlog dymploy #43). It is part of what a person accepts.
+	ManualOnly bool `json:"manual_only,omitempty"`
 }
 
 // Digest is what a person accepts. The addresses of a host are left out: they come from a daemon that reports them as they

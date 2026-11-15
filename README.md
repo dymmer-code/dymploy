@@ -80,6 +80,17 @@ webhook_rate_per_ip_per_minute: 60 # default 60, 0 disables: each client address
 trusted_proxies: [192.0.2.10/32]   # reverse proxies whose X-Forwarded-For is believed (empty: the connection's address)
 ```
 
+A rule can be only for jobs started by hand: with `webhook: false`, a webhook for what it allows is ignored (`200`, the log
+says it is manual only) while `dymploy queue` and the control plane still start it. Use it for what must never deploy by
+itself, such as production. If an ordinary rule allows the same event, that one wins and the webhook is attended. It is for
+`policy` rules; the `allow` of a target does not take it.
+
+```yaml
+policy:
+  - {provider: github, owner: globex, repositories: [api], branches: [develop]}
+  - {provider: github, owner: globex, repositories: [api], branches: [master], webhook: false}
+```
+
 The per-address limit is checked **before** the shared one counts anything, so a single address cannot use up the budget
 everybody else shares. Behind a reverse proxy every connection comes from the proxy, so list it in `trusted_proxies`: only then
 is `X-Forwarded-For` read (from the right, skipping the proxies) to know the real client, for the limit and for the logs.
@@ -510,6 +521,12 @@ the repository, the params of the application, the `env` of the step, and dymplo
 the **names** of the params (adding or renaming one asks again, as for any change of the definition); a default or a value
 is not part of what is accepted. The log and the record of a job name the params, never their values; the values are kept
 with the job, so `dymploy retry` uses them again.
+
+An application can be **manual only** (`manual_only: true` in its definition, which is part of what a person accepts): a
+webhook never starts it, only a person does (Deploy in Dymmer, `dymploy queue`). If it is the only accepted application a
+webhook event matches, the event is ignored (`200`); another application of the same repository that does take webhooks is
+associated as usual, and a manual-only one does not make it ambiguous. A job records how it started in `origin.trigger`
+(`webhook` or `user`).
 
 Review each downloaded app definition and accept it locally. `dymploy apps accept APP_UUID` is the command for a
 person: it asks about each thing the application wants to do (the repository, its branches or tags, the environment, and
