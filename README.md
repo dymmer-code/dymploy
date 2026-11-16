@@ -136,6 +136,15 @@ and `--ref`), so a try cannot do what a push could not. Artifacts and caches go 
 `examples/rehearsal/` starts a stand-in for the target (Debian 13 with sshd, a deploy user that may restart one service, a
 PostgreSQL) so that a whole build-and-deploy can be watched on a laptop before the real server exists.
 
+## The guide
+
+`docs/guide/guide.en.md` and `docs/guide/guide.es.md` explain, step by step, how to prepare a repository, name its targets,
+give it build params, accept it on the server and read what each message means. They are the help that dymmer.com shows on
+its page of dymploy, taken at the tag of each release: **change them in the same commit as the behaviour they describe**.
+Their sections keep the same anchors in both languages (`#accept`, `#params`…) because other screens link to them, and
+`go test ./internal/manifest` checks that and that every definition in them is valid. Images go in `docs/guide/images/` (png,
+jpg, gif or webp) and are written as relative paths.
+
 ## The `dymploy.yaml` file
 
 Every repository that dymploy builds has a `dymploy.yaml` in its root. It says how to build (in Docker), what to
