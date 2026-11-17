@@ -513,7 +513,17 @@ connects; this is a consistency check on what is accepted. `ssh_keys` and `known
 local paths. A nonempty `secrets_ref` must map to that target's existing secret source.
 The existing local repository/ref/installation policy still applies. Queue limits,
 container resources, secret commands, runner settings and retention cannot be changed
-through this connection. Target changes require a restart when the control plane is enabled.
+through this connection.
+
+`dymploy reload` (or SIGHUP) applies changes to `targets` and `policy` while the daemon runs, with the control plane
+enabled too; the `control_plane` section itself (URL, builder, credential references) still needs a restart. A reload
+validates everything first and changes nothing if anything fails: the check of applications against the catalogue and the
+inventory sent to the control plane follow the configuration in force, and the inventory is sent again right after a
+successful reload. A run that is already building keeps the targets it was authorised with at its start, so a reload never
+mixes two revisions inside one run; a run still waiting is authorised again when it starts, before anything is built, and
+stops there if its target was removed or no longer allows its repository. Jobs the new `policy` no longer allows are
+stopped, as before. Applications stay accepted: acceptance covers what the control plane asks for, and the local check
+against the catalogue is made again on each request.
 
 Once connected, and every ten minutes, dymploy tells the control plane what it can do (the `inventory` event): its
 `ssh` and `s3` targets (name, user, port, whether they have a secret source, and the addresses their host resolves to) and

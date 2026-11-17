@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/coder/websocket"
@@ -25,7 +26,26 @@ type Client struct {
 	// It may ask other services, so it runs apart from the loop; whatever it returns is sent as it is.
 	Inventory      func(context.Context) any
 	inventoryEvery time.Duration
+
+	refreshOnce sync.Once
+	refreshCh   chan struct{}
 }
+
+func (c *Client) refresh() chan struct{} {
+	c.refreshOnce.Do(func() { c.refreshCh = make(chan struct{}, 1) })
+	return c.refreshCh
+}
+
+// InventoryChanged asks for the inventory to be sent again now, instead of at the next interval: the catalogue was
+// reloaded (backlog dymploy #40) and the other side should see the revision in force. Without a ready channel it does
+// nothing: the inventory is sent when the channel is ready, and by then it is read from the catalogue in force.
+func (c *Client) InventoryChanged() {
+	select {
+	case c.refresh() <- struct{}{}:
+	default:
+	}
+}
+
 type frame struct {
 	Topic, Event, Ref string
 	Payload           json.RawMessage
@@ -285,6 +305,11 @@ func (c *Client) session(ctx context.Context) error {
 						return err
 					}
 				}
+			}
+		case <-c.refresh():
+			if ready {
+				lastInventory = time.Now()
+				askInventory()
 			}
 		case now := <-tick.C:
 			if now.Sub(lastReply) > heartbeatTimeout {

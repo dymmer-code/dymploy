@@ -99,9 +99,11 @@ func newServeCmd(version string) *cobra.Command {
 			hooks := buildReceiver(cfg, log, providers, enq)
 			secretsEnq := intake.New(mgr, secretsjob.Kind, nil)
 			jobs := queueJobs{m: mgr, log: log, providers: providers, hooks: hooks, enq: enq, secretsEnq: secretsEnq}
+			inForce := newConfigInForce(cfg)
+			var onReload func()
 			if cfg.ControlPlane.URL != "" {
 				service := &controlplane.Service{Catalog: appCatalog(cfg), Jobs: jobs,
-					Check: func(a controlplane.Application) error { return controlplane.CheckLocal(cfg, a) },
+					Check: func(a controlplane.Application) error { return controlplane.CheckLocal(inForce.Get(), a) },
 					Enqueue: func(ctx context.Context, a controlplane.Application, origin job.Origin) (job.Job, error) {
 						return jobs.enqueue(ctx, control.EnqueueRequest{Repo: a.RepositoryName(), Ref: origin.Ref}, &origin, a.TargetNames(), a.Repository.InstallationIDs)
 					},
@@ -109,13 +111,15 @@ func newServeCmd(version string) *cobra.Command {
 				enq.WithScope(service.Associate).WithManual(service.ManualOnly)
 				client := &controlplane.Client{URL: cfg.ControlPlane.URL, TokenFile: cfg.ControlPlane.TokenFile, Service: service, Log: log,
 					Inventory: func(ctx context.Context) any {
-						return controlplane.BuildInventory(ctx, cfg, installationResolver(providers), nil)
+						return controlplane.BuildInventory(ctx, inForce.Get(), installationResolver(providers), nil)
 					}}
 				linkCtx, stopLink := context.WithCancel(ctx)
 				defer stopLink()
 				go client.Run(linkCtx)
+				onReload = client.InventoryChanged
 			}
-			rl := &reloader{path: configPath, cur: cfg, hooks: hooks, remote: remote, store: store, targets: targets, mgr: mgr, log: log}
+			rl := &reloader{path: configPath, cur: cfg, hooks: hooks, remote: remote, store: store, targets: targets, mgr: mgr, log: log,
+				inForce: inForce, changed: onReload}
 			reloadOnSIGHUP(ctx, rl)
 			d := daemon.New(cfg, version).OnReload(rl.Reload).WithJobs(jobs).WithSecretStatus(func() []control.SecretStatus {
 				var out []control.SecretStatus

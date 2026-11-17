@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -293,6 +294,68 @@ func TestClientSendsItsInventoryOnceReadyAndAgainLater(t *testing.T) {
 		case <-ctx.Done():
 			t.Fatalf("inventory %d never arrived", i)
 		}
+	}
+	cancel()
+	<-done
+}
+
+// A reload of the catalogue (backlog dymploy #40) sends the inventory at once, not at the next interval.
+func TestClientSendsItsInventoryAgainWhenTheCatalogueChanges(t *testing.T) {
+	s, _, snapshot := testService(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	defer cancel()
+	received := make(chan string, 4)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, err := websocket.Accept(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer conn.CloseNow()
+		for {
+			_, raw, err := conn.Read(ctx)
+			if err != nil {
+				return
+			}
+			f, err := decodeFrame(raw)
+			if err != nil {
+				return
+			}
+			switch f.Event {
+			case "phx_join":
+				reply, _ := json.Marshal([]any{"1", "join", "builder:control", "phx_reply", map[string]any{"status": "ok", "response": snapshot}})
+				_ = conn.Write(ctx, websocket.MessageText, reply)
+			case "inventory":
+				received <- string(f.Payload)
+			}
+		}
+	}))
+	defer server.Close()
+	path := filepath.Join(t.TempDir(), "token")
+	_ = os.WriteFile(path, []byte(strings.Repeat("x", 43)), 0600)
+	var asked atomic.Int32
+	c := Client{URL: "ws" + strings.TrimPrefix(server.URL, "http"), TokenFile: path, Service: s,
+		tickInterval: 20 * time.Millisecond, inventoryEvery: time.Hour,
+		Inventory: func(context.Context) any { return map[string]any{"schema_version": 1, "asked": asked.Add(1)} }}
+	done := make(chan error, 1)
+	go func() { done <- c.session(ctx) }()
+	wait := func(what string) string {
+		select {
+		case p := <-received:
+			return p
+		case <-time.After(3 * time.Second):
+			t.Fatalf("%s: the inventory never arrived", what)
+			return ""
+		}
+	}
+	wait("on ready")
+	select {
+	case p := <-received:
+		t.Fatalf("nothing changed, nothing is sent: %s", p)
+	case <-time.After(300 * time.Millisecond):
+	}
+	c.InventoryChanged()
+	if p := wait("after a change"); !strings.Contains(p, `"asked":2`) {
+		t.Fatalf("the inventory is asked again, not replayed: %s", p)
 	}
 	cancel()
 	<-done

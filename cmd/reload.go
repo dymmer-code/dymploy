@@ -10,6 +10,7 @@ import (
 	"reflect"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 
 	"github.com/spf13/cobra"
@@ -22,6 +23,20 @@ import (
 	"github.com/dymmer-code/dymploy/internal/queue"
 	"github.com/dymmer-code/dymploy/internal/webhook"
 )
+
+// configInForce is the configuration the daemon is running with. The parts of the daemon that decide with it while
+// running (the check of an application against the local catalogue, the inventory sent to Dymmer) read it here on each
+// use instead of keeping the one of the start, so a reload changes what they see (backlog dymploy #40).
+type configInForce struct{ p atomic.Pointer[config.Config] }
+
+func newConfigInForce(cfg *config.Config) *configInForce {
+	c := &configInForce{}
+	c.p.Store(cfg)
+	return c
+}
+
+// Get is the configuration in force now.
+func (c *configInForce) Get() *config.Config { return c.p.Load() }
 
 // reloader applies a new configuration to a running daemon. Only what can change safely while jobs
 // run is applied (today the policy); if anything else differs the whole reload is refused, so the
@@ -38,6 +53,11 @@ type reloader struct {
 	store   deploy.Store
 	targets *deploy.Targets
 	mgr     *queue.Manager // jobs the new policy no longer allows are stopped; nil in tests
+
+	// inForce is shared with whatever decides with the configuration while running; nil in tests that do not need it.
+	inForce *configInForce
+	// changed is told after a reload that was applied (the catalogue may have changed); nil when there is nobody to tell.
+	changed func()
 }
 
 func policyRules(cfg *config.Config) webhook.Policy {
@@ -68,11 +88,17 @@ func (r *reloader) Reload() (string, error) {
 		r.hooks.SetPolicy(policyRules(next))
 	}
 	r.cur = next
+	if r.inForce != nil {
+		r.inForce.p.Store(next)
+	}
 	msg := fmt.Sprintf("configuration reloaded: %d policy rules, %d targets", len(next.Policy), len(next.Targets))
 	if n := r.stopDisallowed(); n > 0 {
 		msg += fmt.Sprintf("; stop requested for %s the new configuration no longer allows", plural(n, "job"))
 	}
 	r.log.Info(msg)
+	if r.changed != nil {
+		r.changed()
+	}
 	return msg, nil
 }
 
@@ -114,7 +140,7 @@ func needRestart(a, b *config.Config) []string {
 	t := va.Type()
 	for i := 0; i < t.NumField(); i++ {
 		key := strings.Split(t.Field(i).Tag.Get("yaml"), ",")[0]
-		if key == "policy" || (key == "targets" && a.ControlPlane.URL == "" && b.ControlPlane.URL == "") { // applied while running
+		if key == "policy" || key == "targets" { // applied while running
 			continue
 		}
 		if !reflect.DeepEqual(va.Field(i).Interface(), vb.Field(i).Interface()) {
