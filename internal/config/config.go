@@ -51,6 +51,12 @@ type Config struct {
 	// WebhookRatePerMinute limits webhook requests per minute across all providers; 0 disables it.
 	WebhookRatePerMinute int `yaml:"webhook_rate_per_minute"`
 
+	// ConfigSources are places this server asks, from time to time, for pieces of configuration (the targets and the
+	// policy of the applications of a platform). Catalog says what they may ask for. Both are the administrator's: they
+	// are only read from the main file's side, and nothing a source returns can change them (backlog dymploy #29).
+	ConfigSources map[string]SourceConfig `yaml:"config_sources"`
+	Catalog       CatalogConfig           `yaml:"catalog"`
+
 	// Queue sets the job limits and how long history is kept.
 	Queue QueueConfig `yaml:"queue"`
 	// Runner is how the jobs started by webhooks are executed.
@@ -237,16 +243,40 @@ func Default() *Config {
 // Load reads the main file at path and every config.d/*.yaml next to it, applies defaults and validates
 // the result. Unknown keys are an error: a typo in a security-relevant setting must not be silently
 // ignored. See merge for how the files are combined.
-func Load(path string) (*Config, error) {
-	files := []string{path}
+func Load(path string) (*Config, error) { return LoadWith(path, nil) }
+
+// LoadWith is Load as if the given drop-in files had the given content (a nil content as if the file were not there),
+// without touching the disk: it is how a piece of configuration is checked, together with everything else, before it is
+// put in place (backlog dymploy #29). The keys are paths of drop-in files.
+func LoadWith(path string, instead map[string][]byte) (*Config, error) {
 	extra, err := dropIns(path)
 	if err != nil {
 		return nil, err
 	}
-	files = append(files, extra...)
+	files := []string{path}
+	for _, f := range extra {
+		if _, replaced := instead[f]; !replaced {
+			files = append(files, f)
+		}
+	}
+	var injected []string
+	for f, raw := range instead {
+		if raw != nil {
+			injected = append(injected, f)
+		}
+	}
+	sort.Strings(injected)
+	files = append(files, injected...)
+	sort.Strings(files[1:])
 	srcs := make([]source, 0, len(files))
 	for _, f := range files {
-		s, err := readSource(f)
+		var s source
+		var err error
+		if raw, ok := instead[f]; ok {
+			s, err = parseSource(f, raw)
+		} else {
+			s, err = readSource(f)
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -357,6 +387,9 @@ func (c *Config) Validate() error {
 		}
 	}
 	if err := c.API.validate(); err != nil {
+		return err
+	}
+	if err := c.validateSources(); err != nil {
 		return err
 	}
 	return c.validateTargets()

@@ -121,6 +121,9 @@ func newServeCmd(version string) *cobra.Command {
 			rl := &reloader{path: configPath, cur: cfg, hooks: hooks, remote: remote, store: store, targets: targets, mgr: mgr, log: log,
 				inForce: inForce, changed: onReload}
 			reloadOnSIGHUP(ctx, rl)
+			if len(cfg.ConfigSources) > 0 {
+				syncLoop(ctx, newSyncers(cfg, configPath, log, rl.Reload))
+			}
 			d := daemon.New(cfg, version).OnReload(rl.Reload).WithJobs(jobs).WithSecretStatus(func() []control.SecretStatus {
 				var out []control.SecretStatus
 				for _, s := range secretState.Snapshot() {

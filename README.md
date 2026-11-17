@@ -479,6 +479,55 @@ All new manifest fields are optional version-1 extensions. Upgrade the executor 
 older executors correctly reject keys they do not understand. No release or production configuration is
 changed by adding these capabilities to the source tree.
 
+## Configuration sources (`dymploy sync`)
+
+A platform such as Dymmer knows which applications exist and where they deploy; the administrator of this server decides
+what a platform may ask for. `config_sources` makes dymploy ask a source from time to time and keep a drop-in file up to
+date with the answer, with no script of your own:
+
+```yaml
+config_sources:
+  dymmer:
+    url: https://dymmer.example/internal/v1/builders/configuration   # or: command: [/usr/local/bin/ask-platform]
+    credential_file: /etc/dymploy/dymmer.token                       # the bearer token (a command gets env_file instead)
+    namespace: dymmer-1234          # optional: refuse an answer meant for another one (builder_id too)
+    interval: 5m                    # default 5m, at least 1m
+catalog:
+  owners: [3f2a9c1e-0000-0000-0000-000000000001]   # whose applications are accepted: none listed, nothing is accepted
+  allowed_hosts: ["10.0.0.0/24", "*.example.org"]  # a name, a *.name, an address or a CIDR: names are never resolved
+  max_targets: 100
+  ssh_keys: {deploy: /etc/dymploy/keys/deploy}      # what the source calls them -> where they are on this machine
+  known_hosts: {default: /etc/dymploy/known_hosts}
+  secrets: {vault: {command: [/usr/local/bin/get-secrets, --app]}}
+```
+
+The answer is the control plane contract (`schema_version` 1: applications with their repository, branches and targets).
+From each application dymploy writes the policy rule of its repository and, for each of its targets, a target whose key,
+known_hosts and secrets come from the catalog by the names the answer uses (`ssh_key_ref`, `known_hosts_ref`,
+`secrets_ref`). A path, a command or a secret never comes from a source; neither do `queue`, `runner`, listeners or
+anything else that is not a target or a policy rule. The profile `policy` of the answer is not used: the rules come from the
+applications.
+
+The whole answer is checked first, and the first thing that is not allowed refuses all of it: an owner that is not in
+`catalog.owners`, a host outside `allowed_hosts`, a reference the catalog does not have, a pattern in a branch or tag, two
+applications that define one target name differently, more targets than `max_targets`, or a name that collides with a
+target of your own. Then the whole configuration is loaded with the new file in place of the old one, so every other rule
+applies. Only then the file `config.d/50-source-NAME.yaml` is replaced (atomically) and the daemon reloads. If the daemon
+refuses it, the previous file is put back. If the source is down, answers an error or something invalid, nothing
+changes: the last good file stays, the failure is logged and kept for `--status`. An answer with the revision already in
+force does nothing. A target that was in the answer and is not anymore leaves with the next answer.
+
+```
+dymploy sync                  # ask every source now
+dymploy sync dymmer --dry-run # what would change (+added -removed ~updated), writing nothing
+dymploy sync --status         # when each was asked, the revision in force, what it last failed with (exit 1 if failing)
+```
+
+The daemon asks by itself (soon after it starts, then every `interval` with a little jitter). `config_sources` and
+`catalog` themselves need a restart to change; the files a source writes do not. Accepting an application is still local
+(`dymploy apps accept`): synchronising never accepts anything. With the control plane enabled, `control_plane.ssh_keys`,
+`known_hosts` and `secrets` must agree with the catalog, because the check of an application compares both.
+
 ## Dymmer control plane (optional)
 
 Dymploy can open an authenticated outgoing WebSocket to Dymmer. The normal listener,

@@ -73,6 +73,10 @@ func readSource(path string) (source, error) {
 	if err != nil {
 		return source{}, fmt.Errorf("reading configuration %s: %w", path, err)
 	}
+	return parseSource(path, raw)
+}
+
+func parseSource(path string, raw []byte) (source, error) {
 	var root yaml.Node
 	if err := yaml.Unmarshal(raw, &root); err != nil {
 		return source{}, fmt.Errorf("parsing configuration %s: %w", path, err)
