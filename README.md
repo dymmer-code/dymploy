@@ -523,6 +523,15 @@ dymploy sync dymmer --dry-run # what would change (+added -removed ~updated), wr
 dymploy sync --status         # when each was asked, the revision in force, what it last failed with (exit 1 if failing)
 ```
 
+**Whose secrets.** A target that reads secrets (`secrets_ref`) may come with a `secrets_source`: the project, the environment
+and, optionally, the deployment whose secrets it is given. dymploy hands them to the command of the catalog as the
+variables `DYMPLOY_SECRETS_PROJECT`, `DYMPLOY_SECRETS_ENVIRONMENT` and `DYMPLOY_SECRETS_DEPLOYMENT` (a value in `env_file`
+with those names is ignored), so a single generic command serves every application and nothing needs editing on the server
+to change where an application's secrets come from. It is only text for the command, never a program or a path, and
+`dymploy apps accept` shows it: reading another project's secrets is something a person accepts. Until a token limited to
+one project exists, the credential in the command's `env_file` can read whatever its user can, so the selector chooses, it
+does not isolate. A `source` is not accepted inside `catalog.secrets`.
+
 The daemon asks by itself (soon after it starts, then every `interval` with a little jitter). `config_sources` and
 `catalog` themselves need a restart to change; the files a source writes do not. Accepting an application is still local
 (`dymploy apps accept`): synchronising never accepts anything. With the control plane enabled, `control_plane.ssh_keys`,

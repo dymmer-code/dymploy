@@ -14,6 +14,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 )
 
 // Config is the daemon configuration. Everything that is specific to an installation
@@ -204,6 +206,33 @@ type SecretsConfig struct {
 	EnvFile string `yaml:"env_file"`
 	// Timeout bounds the command. Default 30s, at most 5m.
 	Timeout time.Duration `yaml:"timeout"`
+	// Source says whose secrets the command is asked for (backlog dymploy #456): it is given to the command as the
+	// variables DYMPLOY_SECRETS_PROJECT, DYMPLOY_SECRETS_ENVIRONMENT and DYMPLOY_SECRETS_DEPLOYMENT, so that one generic
+	// command serves every application. It is data for the command, never a program or a path. It comes from a
+	// configuration source (config_sources) and is not accepted in the catalog.
+	Source *SecretsSource `yaml:"source"`
+}
+
+// SecretsSource is the project, the environment and, optionally, the deployment whose secrets a target is given.
+type SecretsSource struct {
+	Project     string `yaml:"project"`
+	Environment string `yaml:"environment"`
+	Deployment  string `yaml:"deployment"`
+}
+
+func (s *SecretsSource) validate() error {
+	if s == nil {
+		return nil
+	}
+	for what, v := range map[string]string{"project": s.Project, "environment": s.Environment, "deployment": s.Deployment} {
+		if v == "" && what != "deployment" {
+			return fmt.Errorf("source.%s is required", what)
+		}
+		if len(v) > 200 || !utf8.ValidString(v) || strings.ContainsFunc(v, unicode.IsControl) {
+			return fmt.Errorf("source.%s must be text of at most 200 bytes, without control characters", what)
+		}
+	}
+	return nil
 }
 
 // PolicyRule allows pushes of one provider to repositories of one owner (see webhook.Rule).
@@ -522,7 +551,7 @@ func (s *SecretsConfig) validate() error {
 			return errors.New("command arguments must not contain NUL")
 		}
 	}
-	return nil
+	return s.Source.validate()
 }
 
 func (q QueueConfig) validate() error {

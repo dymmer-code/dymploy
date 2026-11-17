@@ -97,3 +97,37 @@ func TestCheckNeedsAnExecutableFile(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// Whose secrets are asked for reaches the command as variables, and what the env_file says about them never wins.
+func TestTheCommandIsToldWhoseSecretsAreAskedFor(t *testing.T) {
+	dir := t.TempDir()
+	env := filepath.Join(dir, "source.env")
+	if err := os.WriteFile(env, []byte("TOKEN=abc\nDYMPLOY_SECRETS_PROJECT=other\nDYMPLOY_SECRETS_DEPLOYMENT=stolen\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	spec := sh(`echo "p=$DYMPLOY_SECRETS_PROJECT e=$DYMPLOY_SECRETS_ENVIRONMENT d=[$DYMPLOY_SECRETS_DEPLOYMENT] t=$TOKEN"`)
+	spec.EnvFile = env
+	spec.Project, spec.Environment, spec.Deployment = "My Shop", "prod", ""
+	got, err := New().Fetch(context.Background(), spec)
+	if err != nil || strings.TrimSpace(string(got)) != "p=My Shop e=prod d=[] t=abc" {
+		t.Fatalf("%q %v", got, err)
+	}
+	spec.Deployment = "web"
+	got, _ = New().Fetch(context.Background(), spec)
+	if !strings.Contains(string(got), "d=[web]") {
+		t.Fatalf("%q", got)
+	}
+}
+
+func TestWithoutASourceTheCommandGetsNoneOfTheVariables(t *testing.T) {
+	env := filepath.Join(t.TempDir(), "source.env")
+	if err := os.WriteFile(env, []byte("DYMPLOY_SECRETS_PROJECT=other\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	spec := sh(`echo "p=[${DYMPLOY_SECRETS_PROJECT-unset}]"`)
+	spec.EnvFile = env
+	got, err := New().Fetch(context.Background(), spec)
+	if err != nil || strings.TrimSpace(string(got)) != "p=[unset]" {
+		t.Fatalf("a file must not be a way to say whose secrets: %q %v", got, err)
+	}
+}

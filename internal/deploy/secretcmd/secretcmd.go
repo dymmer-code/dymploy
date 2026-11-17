@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -71,6 +72,8 @@ func (Fetcher) Fetch(ctx context.Context, spec deploy.SecretsSpec) ([]byte, erro
 		}
 		env = append(env, extra...)
 	}
+	// Whose secrets: set last, so that what the file says about it never wins (and a file that tries is not an error).
+	env = withSource(env, spec)
 	cmd := exec.CommandContext(ctx, spec.Command[0], spec.Command[1:]...)
 	cmd.Env = env
 	var out, errb limited
@@ -100,6 +103,26 @@ func (Fetcher) Fetch(ctx context.Context, spec deploy.SecretsSpec) ([]byte, erro
 		data = append(data, '\n')
 	}
 	return data, nil
+}
+
+// SourceVars are the variables that say whose secrets the command is asked for.
+var SourceVars = []string{"DYMPLOY_SECRETS_PROJECT", "DYMPLOY_SECRETS_ENVIRONMENT", "DYMPLOY_SECRETS_DEPLOYMENT"}
+
+// withSource drops any of the source variables the environment already has (from the env_file) and adds the ones of the
+// spec, when it has a source.
+func withSource(env []string, spec deploy.SecretsSpec) []string {
+	out := make([]string, 0, len(env)+3)
+	for _, e := range env {
+		name, _, _ := strings.Cut(e, "=")
+		if !slices.Contains(SourceVars, name) {
+			out = append(out, e)
+		}
+	}
+	if spec.Project == "" {
+		return out
+	}
+	return append(out, "DYMPLOY_SECRETS_PROJECT="+spec.Project, "DYMPLOY_SECRETS_ENVIRONMENT="+spec.Environment,
+		"DYMPLOY_SECRETS_DEPLOYMENT="+spec.Deployment)
 }
 
 // readEnv parses NAME=value lines (blank lines and # comments are ignored). The values are never shown.

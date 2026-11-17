@@ -302,6 +302,9 @@ func applyTargets(cfg *config.Config, remote deploy.Remote, store deploy.Store, 
 		}
 		if tc.Secrets != nil {
 			t.Secrets = &deploy.SecretsSpec{Command: tc.Secrets.Command, EnvFile: tc.Secrets.EnvFile, Timeout: tc.Secrets.Timeout}
+			if src := tc.Secrets.Source; src != nil {
+				t.Secrets.Project, t.Secrets.Environment, t.Secrets.Deployment = src.Project, src.Environment, src.Deployment
+			}
 			if err := secretcmd.Check(*t.Secrets); err != nil {
 				return fmt.Errorf("targets.%s.secrets: %w", name, err)
 			}

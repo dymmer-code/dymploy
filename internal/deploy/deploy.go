@@ -76,6 +76,9 @@ type SecretsSpec struct {
 	Command []string
 	EnvFile string
 	Timeout time.Duration
+	// Project, Environment and Deployment say whose secrets are asked for; the command gets them as variables of
+	// environment (see secretcmd). All empty means the command knows by itself, as it always did.
+	Project, Environment, Deployment string
 }
 
 // SecretFetcher obtains secrets at deployment time. The bytes are opaque to dymploy: they are put on the

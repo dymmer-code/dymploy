@@ -39,6 +39,16 @@ type Target struct {
 	SSHKeyRef     string   `json:"ssh_key_ref"`
 	KnownHostsRef string   `json:"known_hosts_ref"`
 	SecretsRef    string   `json:"secrets_ref"`
+	// SecretsSource says whose secrets the secrets source is asked for (backlog dymploy #456). It is part of what a person
+	// accepts: reading the secrets of another project is not the same as reading one's own.
+	SecretsSource *SecretsSource `json:"secrets_source,omitempty"`
+}
+
+// SecretsSource is the project, the environment and the deployment (empty: the environment's own) of the secrets of a target.
+type SecretsSource struct {
+	Project     string `json:"project"`
+	Environment string `json:"environment"`
+	Deployment  string `json:"deployment,omitempty"`
 }
 
 // BuildParam is a variable of environment the application's runs are given (backlog dymploy #42). The name is what a person

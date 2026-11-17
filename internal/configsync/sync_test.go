@@ -477,3 +477,73 @@ func TestACommandSourceGetsOnlyItsEnvFile(t *testing.T) {
 		t.Fatalf("seen=%q env=%q", seen, env)
 	}
 }
+
+func withSource(t map[string]any, project, env, deployment string) map[string]any {
+	t["secrets_ref"] = "s1"
+	t["secrets_source"] = map[string]any{"project": project, "environment": env, "deployment": deployment}
+	return t
+}
+
+func TestTheSourceOfTheSecretsReachesTheTarget(t *testing.T) {
+	e := newEnv(t, "")
+	e.say(app("a1", "shop", withSource(target("production", "10.0.0.7"), "My Shop", "prod", "web")))
+	if _, err := e.run(false); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.Load(e.cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := cfg.Targets["production"].Secrets
+	if s == nil || s.Source == nil || *s.Source != (config.SecretsSource{Project: "My Shop", Environment: "prod", Deployment: "web"}) {
+		t.Fatalf("%+v", s)
+	}
+	// The command is still the one of the catalogue: the answer only says whose secrets.
+	if len(s.Command) != 1 || s.Command[0] != "/usr/bin/true" {
+		t.Fatalf("%+v", s)
+	}
+	// A new source for the same target is a change of that target.
+	e.say(app("a1", "shop", withSource(target("production", "10.0.0.7"), "My Shop", "prod", "")))
+	res, err := e.run(true)
+	if err != nil || strings.Join(res.Updated, ",") != "production" {
+		t.Fatalf("%+v %v", res, err)
+	}
+}
+
+func TestTwoAppsThatReadDifferentSecretsCannotShareATarget(t *testing.T) {
+	e := newEnv(t, "")
+	e.say(app("a1", "shop", withSource(target("production", "10.0.0.7"), "shop", "prod", "")),
+		app("a2", "blog", withSource(target("production", "10.0.0.7"), "blog", "prod", "")))
+	if _, err := e.run(false); err == nil || !strings.Contains(err.Error(), "differently") {
+		t.Fatalf("%v", err)
+	}
+}
+
+func TestABadSourceOfTheSecretsRefusesTheAnswer(t *testing.T) {
+	for name, src := range map[string][3]string{
+		"no project": {"", "prod", ""},
+		"no env":     {"shop", "", ""},
+		"newline":    {"shop\nX=1", "prod", ""},
+		"control":    {"shop", "pr\x00od", ""},
+		"very long":  {strings.Repeat("a", 201), "prod", ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newEnv(t, "")
+			e.say(app("a1", "shop", withSource(target("production", "10.0.0.7"), src[0], src[1], src[2])))
+			if _, err := e.run(false); err == nil || e.generated() != "" {
+				t.Fatalf("%v", err)
+			}
+		})
+	}
+}
+
+func TestACatalogueEntryCannotCarryASource(t *testing.T) {
+	c := config.Default()
+	c.Catalog = config.CatalogConfig{Secrets: map[string]config.SecretsConfig{
+		"s1": {Command: []string{"/usr/bin/true"}, Source: &config.SecretsSource{Project: "x", Environment: "prod"}},
+	}}
+	c.ConfigSources = nil
+	if err := c.Validate(); err == nil || !strings.Contains(err.Error(), "catalog.secrets.s1") {
+		t.Fatalf("%v", err)
+	}
+}

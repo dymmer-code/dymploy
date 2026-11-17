@@ -54,6 +54,16 @@ type AppTarget struct {
 	SSHKeyRef     string `json:"ssh_key_ref"`
 	KnownHostsRef string `json:"known_hosts_ref"`
 	SecretsRef    string `json:"secrets_ref"`
+	// SecretsSource says whose secrets the command of secrets_ref is asked for (backlog dymploy #456): names the platform
+	// knows, handed to that command as variables of environment. It selects; it never names a program or a path.
+	SecretsSource *SecretsSource `json:"secrets_source"`
+}
+
+// SecretsSource is the project, environment and deployment of the secrets of a target.
+type SecretsSource struct {
+	Project     string `json:"project"`
+	Environment string `json:"environment"`
+	Deployment  string `json:"deployment"`
 }
 
 // Parse reads an answer, checking its shape and that it is meant for this source.
@@ -217,6 +227,9 @@ func addTarget(targets map[string]*genTarget, t AppTarget, rule genRule, cat con
 		s, ok := cat.Secrets[t.SecretsRef]
 		if !ok {
 			return fmt.Errorf("secrets_ref %q is not in the catalogue", t.SecretsRef)
+		}
+		if src := t.SecretsSource; src != nil {
+			s.Source = &config.SecretsSource{Project: src.Project, Environment: src.Environment, Deployment: src.Deployment}
 		}
 		next.Secrets = &s
 	}

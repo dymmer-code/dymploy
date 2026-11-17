@@ -184,3 +184,27 @@ func TestTheRecordOfAJobNeverCarriesTheValues(t *testing.T) {
 		t.Fatalf("values must not come back from the store: %+v %v", back, err)
 	}
 }
+
+// Whose secrets a target reads is what a person accepts (backlog dymploy #456); an app that does not say keeps the digest it had.
+func TestTheSourceOfTheSecretsIsInTheDigest(t *testing.T) {
+	with := func(src *SecretsSource) Application {
+		return Application{ID: "a", Targets: []Target{{Name: "prod", SecretsRef: "vault", SecretsSource: src}}}
+	}
+	base := with(&SecretsSource{Project: "shop", Environment: "prod"})
+	for name, other := range map[string]Application{
+		"other project":    with(&SecretsSource{Project: "blog", Environment: "prod"}),
+		"other env":        with(&SecretsSource{Project: "shop", Environment: "dev"}),
+		"a deployment":     with(&SecretsSource{Project: "shop", Environment: "prod", Deployment: "web"}),
+		"none (as it was)": with(nil),
+	} {
+		if other.Digest() == base.Digest() {
+			t.Fatalf("%s: reading other secrets is not what was accepted", name)
+		}
+	}
+	if with(&SecretsSource{Project: "shop", Environment: "prod"}).Digest() != base.Digest() {
+		t.Fatal("the same source is the same digest")
+	}
+	if got := with(nil).Digest(); got != (Application{ID: "a", Targets: []Target{{Name: "prod", SecretsRef: "vault"}}}).Digest() {
+		t.Fatal("an app without a source must keep the digest it had")
+	}
+}

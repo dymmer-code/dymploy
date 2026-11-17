@@ -103,6 +103,12 @@ func acceptanceItems(a controlplane.Application) []string {
 		}
 		if t.SecretsRef != "" {
 			item += ", reading its secrets"
+			if src := t.SecretsSource; src != nil {
+				item += " of the project " + src.Project + ", environment " + src.Environment
+				if src.Deployment != "" {
+					item += ", deployment " + src.Deployment
+				}
+			}
 		}
 		items = append(items, item)
 	}

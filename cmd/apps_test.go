@@ -133,3 +133,17 @@ func TestAnExpectationMustStateEveryElementExactly(t *testing.T) {
 		}
 	}
 }
+
+func TestTheReviewSaysWhoseSecretsAreRead(t *testing.T) {
+	a := controlplane.Application{ID: "a", Repository: controlplane.Repository{Provider: "github", Owner: "acme", Name: "shop", Branches: []string{"main"}},
+		Targets: []controlplane.Target{{Name: "prod", User: "deploy", Host: "10.0.0.7", SecretsRef: "vault",
+			SecretsSource: &controlplane.SecretsSource{Project: "My Shop", Environment: "prod", Deployment: "web"}}}}
+	items := strings.Join(acceptanceItems(a), "\n")
+	if !strings.Contains(items, "reading its secrets of the project My Shop, environment prod, deployment web") {
+		t.Fatal(items)
+	}
+	a.Targets[0].SecretsSource = nil
+	if items = strings.Join(acceptanceItems(a), "\n"); !strings.Contains(items, "reading its secrets") || strings.Contains(items, "project") {
+		t.Fatal(items)
+	}
+}

@@ -159,8 +159,8 @@ func (c CatalogConfig) validate() error {
 	}
 	for name, s := range c.Secrets {
 		if !refNameRE.MatchString(name) || len(s.Command) == 0 || !filepath.IsAbs(s.Command[0]) ||
-			(s.EnvFile != "" && !filepath.IsAbs(s.EnvFile)) || s.Timeout < 0 || s.Timeout > 5*time.Minute {
-			return fmt.Errorf("catalog.secrets.%s: a command with an absolute program (and an absolute env_file, a timeout of at most 5m)", name)
+			(s.EnvFile != "" && !filepath.IsAbs(s.EnvFile)) || s.Timeout < 0 || s.Timeout > 5*time.Minute || s.Source != nil {
+			return fmt.Errorf("catalog.secrets.%s: a command with an absolute program (and an absolute env_file, a timeout of at most 5m, no source: that comes from the platform)", name)
 		}
 	}
 	return nil
