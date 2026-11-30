@@ -87,11 +87,23 @@ func (r *Runner) retryPlan(req deployRetry) (*manifest.Manifest, artifact.Record
 	for _, n := range m.Deploy.TargetNames() {
 		allowed[n] = true
 	}
-	for _, n := range req.Targets {
-		if !allowed[n] {
-			return nil, rec, "", errors.New("retry target is absent or duplicated in the original plan")
+	if len(allowed) == 0 {
+		// The plan names none (backlog dymploy #46): the application said where when it ran, and what is retried is what
+		// happened then. Whether the application still accepts them is checked by retryDeploy (authorizeTargets), and
+		// that they exist and may be used by AuthorizeMany, as for any other deployment.
+		for _, n := range req.Targets {
+			if allowed[n] {
+				return nil, rec, "", errors.New("retry target is duplicated")
+			}
+			allowed[n] = true
 		}
-		allowed[n] = false
+	} else {
+		for _, n := range req.Targets {
+			if !allowed[n] {
+				return nil, rec, "", errors.New("retry target is absent or duplicated in the original plan")
+			}
+			allowed[n] = false
+		}
 	}
 	m.Deploy.Target = ""
 	m.Deploy.Targets = req.Targets

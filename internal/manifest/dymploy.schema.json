@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://dymploy.dymmer.com/schema/dymploy-1.json",
   "title": "dymploy.yaml",
-  "description": "How dymploy builds a repository in Docker, packs the result and deploys it. The file names a TARGET; what the target is (host, user, key, which repositories may use it) is configured on the dymploy server, never here.",
+  "description": "How dymploy builds a repository in Docker, packs the result and deploys it. The file may name a TARGET, or leave it to the application the run is for; what a target is (host, user, key, which repositories may use it) is configured on the dymploy server, never here.",
   "type": "object",
   "additionalProperties": false,
   "required": ["version", "build"],
@@ -101,10 +101,10 @@
       }
     },
     "deploy": {
-      "type": "object", "additionalProperties": false, "oneOf": [{"required": ["target"], "not": {"required": ["targets"]}}, {"required": ["targets"], "not": {"required": ["target"]}}],
+      "type": "object", "additionalProperties": false, "not": {"required": ["target", "targets"]},
       "description": "On an ssh target, runs on it in order: the artifact is uploaded first and its path is in $DYMPLOY_ARTIFACT, and a failing step stops the deploy (optional steps_undo supplies recovery); steps are required. On an s3 target (the server decides the kind), the files of the artifact are put in its bucket under path; steps, check, after, steps_undo, finally and secrets are not allowed.",
       "properties": {
-        "target": {"type": "string", "pattern": "^[a-z][a-z0-9-]{0,62}$", "description": "The NAME of a target configured on the dymploy server."},
+        "target": {"type": "string", "pattern": "^[a-z][a-z0-9-]{0,62}$", "description": "The NAME of a target configured on the dymploy server. Leave target and targets out to deploy where the application the run is for says (its destinations, in its order): the same file then serves every environment. A run that is not for an application with destinations fails before building."},
         "max_parallel": {"type": "integer", "minimum": 1, "maximum": 32},
         "targets": {"type": "array", "minItems": 1, "maxItems": 32, "uniqueItems": true, "items": {"type": "string", "pattern": "^[a-z][a-z0-9-]{0,62}$"}},
         "timeout": {"$ref": "#/$defs/duration", "description": "For the whole deploy. Default 10m, at most 1h."},

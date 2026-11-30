@@ -9,10 +9,11 @@ your editor the JSON Schema (`dymploy schema`).
 1. **The file comes from a repository: it is untrusted input.** Unknown keys, anchors and aliases are errors; every size
    is bounded (64 KiB the file, 100 steps, 8 KiB per script); no path may leave the repository or the build; the file
    cannot be a symbolic link.
-2. **It names a target, it does not define one.** `deploy.target` is the *name* of a target configured on the dymploy
-   server. Machines, users, keys and which repositories may use which target belong to the server's configuration,
-   never to the file. Whoever can push to an allowed branch can change the commands, but cannot point them at a machine
-   the server has not granted.
+2. **It may name a target, it does not define one.** `deploy.target` is the *name* of a target configured on the dymploy
+   server, or it is left out and the application the run is for says where it goes (see "Where it deploys"). Machines,
+   users, keys and which repositories may use which target belong to the server's configuration, never to the file.
+   Whoever can push to an allowed branch can change the commands, but cannot point them at a machine the server has not
+   granted.
 3. **No secrets.** The format has nowhere to put them (and `DYMPLOY_*` variables are reserved). Secrets and database
    migrations live on the target.
 
@@ -32,7 +33,7 @@ artifact:                   # optional; required when there is a deploy
   paths: […]
   exclude: […]
 deploy:                     # optional; without it the job only builds
-  target: production
+  target: production        # optional: left out, the application the run is for says where (target or targets, not both)
   timeout: 10m
   secrets: false            # true: the server puts the target's secrets on it for the steps
   steps: [{name, run, env}]
@@ -123,11 +124,34 @@ sha256 on the target before running anything**; the upload is removed at the end
 - If a job is stopped in the middle of a deployment, the remote command receives TERM and then KILL. OpenSSH delivers the
   signal to the command's shell, not to its whole tree, so steps should be short and safe to repeat.
 
+### Where it deploys: the target, or the application
+
+A definition can say where it goes (`target: production`, or `targets: [a, b]`), or leave it out. An application defined in
+Dymmer and accepted on the builder has its **destinations**, one for each place it is deployed in its environment (the
+application of development goes to `web-dev`, the one of production to `web-prod`): a run for it that finds no target in
+the file deploys to those destinations, one at a time in the order of the application, as if the file had said
+`targets: [...]` (so `run_first` and `run_last` work the same). The same `dymploy.yaml`, on every branch, then serves every
+environment, and merging development into production does not carry the target of one to the other.
+
+- The destinations are the ones a person **accepted** for the application on the builder, and must exist in its
+  configuration and allow the repository, as for any target: the file cannot widen what was accepted.
+- If the file **does** name a target, it keeps it, and it must be one of the destinations of the application (otherwise the
+  job fails before building).
+- A run that is **not** for an application with destinations (a push that only the policy allows, `dymploy secrets`, or
+  `dymploy try --deploy` without `--target`) fails before building with exit code 4 and says it: name a target in the file,
+  or start it from an application. `dymploy validate` accepts such a file, because it cannot know which application will
+  run it. `dymploy try --deploy --target web-dev` plays the application: the targets given are its destinations.
+- A failed deployment retried reuses the destinations the first run had.
+
+An older dymploy rejects a file that names no target: update the builder first. See `examples/app-destination.yaml`.
+
 ### What runs when
 
 | Situation | What happens | Exit code |
 |---|---|---|
 | The target does not exist or the repository may not use it | The job fails **before building**. | 4 |
+| The definition names no target and the run is not for an application with destinations | The job fails **before building**, saying so. | 4 |
+| The definition names a target that the application did not accept | The job fails **before building**. | the error of the job |
 | The build fails | The job fails; nothing is deployed. | the step's |
 | A `deploy.steps` step fails | It stops; optional `steps_undo` runs. | 5 |
 | A file cannot be put in the bucket of an `s3` target (or fails its read-back) | It stops there; the files already put stay. | 8 |

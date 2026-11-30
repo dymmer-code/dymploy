@@ -119,13 +119,24 @@ func (r *Runner) Run(ctx context.Context, t runner.Task) (runner.Result, error) 
 	log.System("manifest: " + m.Summary())
 
 	if m.HasDeploy() {
+		// A definition that names no target goes where the application says (backlog dymploy #46). A run that does not
+		// deliver anything (try without --deploy) has no use for it and builds all the same.
+		if err := params.fillTargets(m.Deploy); err != nil && !r.cfg.NoDeploy {
+			log.Stderr().Write([]byte(err.Error() + "\n"))
+			log.System("nothing was built")
+			return runner.Result{ExitCode: deploy.ExitTargetDenied}, nil
+		}
 		if err := params.authorizeTargets(m.Deploy.TargetNames()); err != nil {
 			return runner.Result{}, err
 		}
 	}
 	var targets []deploy.Target
 	if m.HasDeploy() && r.cfg.NoDeploy {
-		log.System("this definition deploys to " + strings.Join(m.Deploy.TargetNames(), ",") + ": not delivered in this run")
+		where := "where the application says"
+		if names := m.Deploy.TargetNames(); len(names) > 0 {
+			where = strings.Join(names, ",")
+		}
+		log.System("this definition deploys to " + where + ": not delivered in this run")
 	} else if m.HasDeploy() {
 		// Checked before building: a definition that asks for a target it cannot use must fail at once.
 		if r.cfg.Deployer == nil {

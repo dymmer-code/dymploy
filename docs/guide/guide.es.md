@@ -135,13 +135,21 @@ Para otros tipos de proyecto (un bucket en lugar de un servidor, un contenedor, 
 ## El nombre del destino
 {: #targets}
 
-`deploy.target` es solo un **nombre**. El mismo nombre debe existir en tres sitios:
+Lo habitual es **dejar el destino fuera** de `dymploy.yaml`: bajo `deploy:` no hay `target`, solo lo que hay que hacer. La app en Dymmer dice adónde va (su **destino**), así que el mismo fichero sirve para todos los entornos: la app de desarrollo despliega en el destino de desarrollo, la de producción en el de producción, y mezclar una rama en la otra no arrastra el destino de una a la otra.
 
-1. en `dymploy.yaml` (`target: production`);
-2. en la configuración del servidor donde corre dymploy (la máquina, el usuario y la clave que representa), con una regla `allow` que incluya tu repositorio y rama;
-3. en el **destino** de la app en Dymmer (el bloque «dymploy» de la app).
+```yaml
+deploy:
+  steps:
+    - name: publish
+      run: tar -xzf "$DYMPLOY_ARTIFACT" -C /srv/site --strip-components=1
+```
 
-Si uno dice algo distinto, el trabajo falla antes de construir nada, o la app se queda [pendiente de aceptación](#accept). Es a propósito: quien puede subir al repositorio puede cambiar los comandos, pero no puede enviarlos a una máquina que el servidor no haya concedido.
+Si prefieres que lo diga el fichero, `deploy.target` es solo un **nombre** (`target: production`), y debe ser uno de los destinos de la app. En cualquier caso, el nombre del destino debe existir en otros dos sitios además del fichero:
+
+1. en la configuración del servidor donde corre dymploy (la máquina, el usuario y la clave que representa), con una regla `allow` que incluya tu repositorio y rama;
+2. en el **destino** de la app en Dymmer (el bloque «dymploy» de la app), que es también el nombre que la persona acepta en el servidor.
+
+Si uno dice algo distinto, el trabajo falla antes de construir nada, o la app se queda [pendiente de aceptación](#accept). Una ejecución que no es de una app con destinos (un push que solo permite la política, o [`dymploy try --deploy`](#try) sin `--target`) y cuyo fichero no nombra destino falla antes de construir, y lo dice. Es a propósito: quien puede subir al repositorio puede cambiar los comandos, pero no puede enviarlos a una máquina que el servidor no haya concedido. Un dymploy anterior rechaza un fichero sin destino: actualiza antes el servidor.
 
 ## Parámetros de construcción y secretos
 {: #params}

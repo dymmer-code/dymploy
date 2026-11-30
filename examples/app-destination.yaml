@@ -1,0 +1,31 @@
+# A static site that does not say where it goes. It is deployed from an application of Dymmer, whose destination is the
+# target of its environment: the application of development goes to "web-dev" and the one of production to "web-prod", and
+# this same file, on every branch, serves both. A run that is not for an application with destinations (a push that only
+# the policy allows, or `dymploy try --deploy` without --target) fails before building: naming a target here, or giving
+# `--target`, is what makes it deployable on its own.
+version: 1
+
+build:
+  image: {from: "node:22-bookworm"}
+  network: default
+  steps:
+    - run: npm ci
+    - run: npm run build
+
+artifact:
+  paths: [dist]
+
+deploy:                                  # no target: the application says where
+  steps:
+    - name: publish
+      run: |
+        mkdir -p /srv/sites/example.org.new
+        tar -xzf "$DYMPLOY_ARTIFACT" -C /srv/sites/example.org.new --strip-components=1
+        rm -rf /srv/sites/example.org.old
+        [ ! -d /srv/sites/example.org ] || mv /srv/sites/example.org /srv/sites/example.org.old
+        mv /srv/sites/example.org.new /srv/sites/example.org
+        rm -rf /srv/sites/example.org.old
+  check:
+    run: test -s /srv/sites/example.org/index.html
+    attempts: 3
+    interval: 2s

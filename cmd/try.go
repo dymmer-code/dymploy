@@ -34,6 +34,7 @@ import (
 
 func newTryCmd() *cobra.Command {
 	var configPath, name, ref, out, paramsFile string
+	var targets []string
 	var doDeploy, keep bool
 	c := &cobra.Command{
 		Use:   "try [directory]",
@@ -56,6 +57,7 @@ It is for writing and checking a dymploy.yaml. It needs Docker, like the daemon.
 			defer stop()
 			return runTry(ctx, c.OutOrStdout(), tryOptions{
 				dir: dir, configPath: configPath, name: name, ref: ref, out: out, deploy: doDeploy, keep: keep, paramsFile: paramsFile,
+				targets: targets,
 			})
 		},
 	}
@@ -66,12 +68,14 @@ It is for writing and checking a dymploy.yaml. It needs Docker, like the daemon.
 	c.Flags().BoolVar(&doDeploy, "deploy", false, "also deliver the artifact to the target the definition names")
 	c.Flags().BoolVar(&keep, "keep", false, "keep the throw-away copy of the sources, to look at what was built")
 	c.Flags().StringVar(&paramsFile, "params-file", "", "file of NAME=VALUE lines: the build params the run gets, as an application would give them")
+	c.Flags().StringSliceVar(&targets, "target", nil, "with --deploy: where it goes when the definition names no target, as an application would say (repeat it, or separate with commas, for several, in order)")
 	return c
 }
 
 type tryOptions struct {
 	dir, configPath, name, ref, out string
 	paramsFile                      string
+	targets                         []string // the destinations an application would give (backlog dymploy #46)
 	deploy, keep                    bool
 }
 
@@ -188,6 +192,9 @@ func copyFile(src, dst string, mode os.FileMode) error {
 }
 
 func runTry(ctx context.Context, w io.Writer, o tryOptions) error {
+	if len(o.targets) > 0 && !o.deploy {
+		return errors.New("--target needs --deploy: it says where the artifact is delivered, and without --deploy nothing is")
+	}
 	buildParams, err := readParamsFile(o.paramsFile)
 	if err != nil {
 		return err
@@ -260,6 +267,9 @@ func runTry(ctx context.Context, w io.Writer, o tryOptions) error {
 		params = cfg.Runner.ParamsJSON()
 	}
 	if params, err = withBuildParams(params, buildParams); err != nil {
+		return err
+	}
+	if params, err = withAllowedTargets(params, o.targets); err != nil {
 		return err
 	}
 
@@ -338,6 +348,34 @@ func parseParamsFile(r io.Reader) (map[string]string, error) {
 }
 
 // withBuildParams adds the build params to the parameters of the docker runner, keeping everything else in them.
+var targetNameRE = regexp.MustCompile(`^[a-z][a-z0-9-]{0,62}$`)
+
+// withAllowedTargets makes the run one of an application that says where it deploys (backlog dymploy #46): the targets
+// are its destinations, in order. None leaves the run as an ordinary one (an empty list would say "no destination").
+func withAllowedTargets(raw []byte, names []string) ([]byte, error) {
+	if len(names) == 0 {
+		return raw, nil
+	}
+	seen := map[string]bool{}
+	for _, n := range names {
+		if !targetNameRE.MatchString(n) {
+			return nil, fmt.Errorf("--target %q is not the name of a target: use a configured name, never a host or user", n)
+		}
+		if seen[n] {
+			return nil, fmt.Errorf("--target %q twice", n)
+		}
+		seen[n] = true
+	}
+	p := map[string]any{}
+	if len(bytes.TrimSpace(raw)) > 0 {
+		if err := json.Unmarshal(raw, &p); err != nil {
+			return nil, err
+		}
+	}
+	p["allowed_targets"] = names
+	return json.Marshal(p)
+}
+
 func withBuildParams(raw []byte, values map[string]string) ([]byte, error) {
 	if len(values) == 0 {
 		return raw, nil

@@ -119,6 +119,18 @@ func TestAMissingOrBrokenManifestChangesNothing(t *testing.T) {
 	}
 }
 
+// Backlog dymploy #46: a definition that names no target leaves it to an application, and this job is not one.
+func TestADefinitionThatNamesNoTargetHasNowhereToChangeTheSecrets(t *testing.T) {
+	f := newFx(t, header+"deploy:\n  secrets: true\n  steps: [{run: install}]\n  secrets_steps: [{run: put-env}]\n")
+	code, log := f.run(t)
+	if code != deploy.ExitTargetDenied || len(f.fake.Dialed) != 0 || len(f.fake.Scripts()) != 0 {
+		t.Fatalf("it must not report success having changed nothing: code=%d dialed=%d\n%s", code, len(f.fake.Dialed), log)
+	}
+	if !strings.Contains(log, "does not say where") || !strings.Contains(log, "nothing was changed") {
+		t.Fatalf("the message must say what is missing:\n%s", log)
+	}
+}
+
 func TestATargetTheRepositoryMayNotUseIsDenied(t *testing.T) {
 	f := newFx(t, header+"deploy:\n  target: staging\n  secrets: true\n  steps: [{run: install}]\n  secrets_steps: [{run: put-env}]\n")
 	code, _ := f.run(t)

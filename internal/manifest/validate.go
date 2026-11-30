@@ -171,8 +171,14 @@ func (v *validator) artifact(a *Artifact) {
 }
 
 func (v *validator) deploy(d *Deploy) {
-	if (d.Target == "") == (len(d.Targets) == 0) {
-		v.add("deploy.target", "use exactly one of target or targets")
+	// Naming none is valid (backlog dymploy #46): then the application the run is for says where it goes. Whether there
+	// is one is known only when the run starts, so the runner refuses it before building if there is not.
+	if d.Target != "" && len(d.Targets) > 0 {
+		v.add("deploy.target", "use target or targets, not both")
+	}
+	// An empty list written on purpose is a mistake, not "none": leave the key out to leave it to the application.
+	if d.Targets != nil && len(d.Targets) == 0 {
+		v.add("deploy.targets", "the list is empty: name at least one target, or leave target and targets out to deploy where the application says")
 	}
 	if len(d.Targets) > 32 {
 		v.add("deploy.targets", "at most 32 targets")

@@ -135,13 +135,21 @@ Other kinds of project (a bucket instead of a server, a container, a job that on
 ## The name of the target
 {: #targets}
 
-`deploy.target` is only a **name**. The same name must exist in three places:
+The usual way is to **leave the target out** of `dymploy.yaml`: under `deploy:` there is no `target`, only what to do. The app in Dymmer says where it goes (its **destination**), so the same file serves every environment: the app of development deploys to the destination of development, the app of production to the one of production, and merging one branch into the other does not carry the target of one to the other.
 
-1. in `dymploy.yaml` (`target: production`);
-2. in the configuration of the server running dymploy (the machine, the user and the key it stands for), with an `allow` rule that lists your repository and branch;
-3. in the **destination** of the app in Dymmer (the "dymploy" block of the app).
+```yaml
+deploy:
+  steps:
+    - name: publish
+      run: tar -xzf "$DYMPLOY_ARTIFACT" -C /srv/site --strip-components=1
+```
 
-If one of them says something different, the job fails before building anything, or the app stays [pending acceptance](#accept). This is on purpose: whoever can push to the repository can change the commands, but cannot send them to a machine the server did not grant.
+If you prefer the file to say it, `deploy.target` is only a **name** (`target: production`), and it must be one of the destinations of the app. Either way, the name of the destination must exist in two places besides the file:
+
+1. in the configuration of the server running dymploy (the machine, the user and the key it stands for), with an `allow` rule that lists your repository and branch;
+2. in the **destination** of the app in Dymmer (the "dymploy" block of the app), which is also the name the person accepts on the server.
+
+If one of them says something different, the job fails before building anything, or the app stays [pending acceptance](#accept). A run that is not for an app with destinations (a push that only the policy allows, or [`dymploy try --deploy`](#try) without `--target`) and whose file names no target fails before building, saying so. This is on purpose: whoever can push to the repository can change the commands, but cannot send them to a machine the server did not grant. An older dymploy rejects a file without a target: update the server first.
 
 ## Build params and secrets
 {: #params}

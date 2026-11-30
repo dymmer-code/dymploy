@@ -216,7 +216,11 @@ func (m *Manifest) Summary() string {
 		parts = append(parts, "no artifact")
 	}
 	if m.Deploy != nil {
-		parts = append(parts, "deploy: "+strings.Join(m.Deploy.TargetNames(), ", "))
+		if names := m.Deploy.TargetNames(); len(names) > 0 {
+			parts = append(parts, "deploy: "+strings.Join(names, ", "))
+		} else {
+			parts = append(parts, "deploy: where the application says")
+		}
 	}
 	return strings.Join(parts, ", ")
 }

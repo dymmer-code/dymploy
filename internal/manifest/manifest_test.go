@@ -187,7 +187,8 @@ func TestInvalidManifests(t *testing.T) {
 		{"artifact absolute", strings.Replace(minimal, "out/app", "/etc/passwd", 1), "artifact.paths[0]"},
 		{"artifact escapes", strings.Replace(minimal, "out/app", "../../etc", 1), "artifact.paths[0]"},
 		{"artifact name", strings.Replace(minimal, "paths:", "name: \"../x\"\n  paths:", 1), "artifact.name"},
-		{"deploy without target", minimal + "deploy:\n  steps:\n    - run: x\n", "deploy.target"},
+		{"deploy with target and targets", minimal + "deploy:\n  target: a\n  targets: [b]\n  steps:\n    - run: x\n", "deploy.target"},
+		{"deploy with an empty list of targets", minimal + "deploy:\n  targets: []\n  steps:\n    - run: x\n", "deploy.targets"},
 		{"deploy target is a host", minimal + "deploy:\n  target: root@10.0.0.1\n  steps:\n    - run: x\n", "deploy.target"},
 		{"deploy path absolute", minimal + "deploy:\n  target: garage\n  path: /books/\n", "deploy.path"},
 		{"deploy path escapes", minimal + "deploy:\n  target: garage\n  path: books/../x\n", "deploy.path"},
@@ -390,6 +391,30 @@ func TestRecoveryAndFinallyValidation(t *testing.T) {
 	} {
 		if _, err := Parse([]byte(minimal + "deploy:\n  target: production\n" + fragment)); err == nil {
 			t.Fatalf("accepted invalid lifecycle: %s", fragment)
+		}
+	}
+}
+
+// Backlog dymploy #46: a definition may leave the target out; an application says where it goes.
+func TestADeploymentMayLeaveTheTargetToTheApplication(t *testing.T) {
+	m, err := Parse([]byte(minimal + "deploy:\n  steps:\n    - run: x\n"))
+	if err != nil {
+		t.Fatalf("a definition that names no target is valid: %v", err)
+	}
+	if names := m.Deploy.TargetNames(); len(names) != 0 {
+		t.Fatalf("nothing is named: %v", names)
+	}
+	if s := m.Summary(); !strings.Contains(s, "deploy: where the application says") {
+		t.Fatalf("a person reading the log needs to know where it goes: %q", s)
+	}
+	// run_first and run_last work the same: which target is first and which is last is known when the run starts
+	if _, err := Parse([]byte(minimal + "deploy:\n  steps:\n    - {run_first: a}\n    - {run: b}\n    - {run_last: c}\n")); err != nil {
+		t.Fatalf("positional steps without names: %v", err)
+	}
+	// naming one is still valid, and so is naming several
+	for _, head := range []string{"  target: production\n", "  targets: [a, b]\n"} {
+		if m, err := Parse([]byte(minimal + "deploy:\n" + head + "  steps:\n    - run: x\n")); err != nil || len(m.Deploy.TargetNames()) == 0 {
+			t.Fatalf("%q: %v", head, err)
 		}
 	}
 }

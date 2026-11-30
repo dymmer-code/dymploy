@@ -3,6 +3,7 @@ package docker
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strconv"
@@ -161,6 +162,24 @@ func (p Params) resolve(l manifest.Limits) (effective, error) {
 		e.timeout = t
 	}
 	return e, nil
+}
+
+// errNoDestination is what a definition that names no target gets when the run is not for an application with destinations.
+var errNoDestination = errors.New("this definition does not say where to deploy (it names no target) and this run is not for an application " +
+	"that does: name a target in deploy, or start it from an application")
+
+// fillTargets lets an application say where its definition deploys (backlog dymploy #46): a definition that names no target
+// goes to the destinations the person accepted for the application, one at a time in the order of the application. A
+// definition that names one keeps it (and authorizeTargets checks that the application accepted it).
+func (p Params) fillTargets(d *manifest.Deploy) error {
+	if len(d.TargetNames()) > 0 {
+		return nil
+	}
+	if len(p.AllowedTargets) == 0 {
+		return errNoDestination
+	}
+	d.Target, d.Targets = "", slices.Clone(p.AllowedTargets)
+	return nil
 }
 
 func (p Params) authorizeTargets(names []string) error {

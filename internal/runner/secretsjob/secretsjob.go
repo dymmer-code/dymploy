@@ -60,6 +60,13 @@ func (r *Runner) Run(ctx context.Context, t runner.Task) (runner.Result, error) 
 		log.Stderr().Write([]byte("this definition has no deploy section: there are no secrets to change\n"))
 		return runner.Result{ExitCode: deploy.ExitNoSecretsSteps}, nil
 	}
+	// A definition that names no target leaves it to an application (backlog dymploy #46), and this job is not one: with
+	// no target the loop below would do nothing and the job would end well having changed nothing.
+	if len(m.Deploy.TargetNames()) == 0 {
+		log.Stderr().Write([]byte("this definition does not say where to deploy (it names no target): there is nowhere to change the secrets\n"))
+		log.System("nothing was changed")
+		return runner.Result{ExitCode: deploy.ExitTargetDenied}, nil
+	}
 	var targets []deploy.Target
 	for _, name := range m.Deploy.TargetNames() {
 		one := *m.Deploy

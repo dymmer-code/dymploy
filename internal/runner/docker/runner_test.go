@@ -431,7 +431,10 @@ func newDeployRig(t *testing.T, manifest string, allow bool) *deployRig {
 	if !allow {
 		rules = []webhook.Rule{{Provider: "github", Owner: "acme", Repositories: []string{"other"}, Branches: []string{"main"}}}
 	}
-	ts.Set(map[string]deploy.Target{"production": {Name: "production", Host: "h", User: "deploy", Allow: webhook.Policy{Rules: rules}}})
+	ts.Set(map[string]deploy.Target{
+		"production": {Name: "production", Host: "h", User: "deploy", Allow: webhook.Policy{Rules: rules}},
+		"staging":    {Name: "staging", Host: "h2", User: "deploy", Allow: webhook.Policy{Rules: rules}},
+	})
 	run, err := docker.New(docker.Config{
 		Engine: r.eng, ArtifactsDir: r.arts, CacheDir: r.cache, User: "505:20", StopGrace: time.Second,
 		Deployer: &deploy.Deployer{Remote: remote, Targets: ts},
@@ -801,5 +804,110 @@ func TestBuildParamsReachTheDeploymentSteps(t *testing.T) {
 	}
 	if !seen["install it"] || !seen["probe"] {
 		t.Fatalf("the steps and the health check did not run: %v", seen)
+	}
+}
+
+// Backlog dymploy #46: the destination comes from the application.
+func targetless() string { return strings.Replace(withDeploy, "  target: production\n", "", 1) }
+
+func TestAnApplicationDeploysWhereItSaysWhenTheDefinitionNamesNoTarget(t *testing.T) {
+	r := newDeployRig(t, targetless(), true)
+	r.params = `{"allowed_targets":["production"]}`
+	res, err := r.do(context.Background())
+	if err != nil || res.ExitCode != 0 {
+		t.Fatalf("%+v %v\n%s", res, err, r.log())
+	}
+	if got := strings.Join(r.remote.Scripts(), "|"); got != "install it|probe" {
+		t.Fatalf("scripts: %s", got)
+	}
+	for _, run := range r.remote.Runs {
+		if run.Script == "install it" && run.Env["DYMPLOY_TARGET"] != "production" {
+			t.Fatalf("it deployed to %q", run.Env["DYMPLOY_TARGET"])
+		}
+	}
+	if log := r.log(); !strings.Contains(log, "deploy: where the application says") || !strings.Contains(log, "deployed to production") {
+		t.Fatalf("the story must say where it went:\n%s", log)
+	}
+}
+
+func TestAnApplicationWithSeveralDestinationsDeploysToAllOfThemInItsOrder(t *testing.T) {
+	r := newDeployRig(t, targetless(), true)
+	r.params = `{"allowed_targets":["staging","production"]}`
+	if res, err := r.do(context.Background()); err != nil || res.ExitCode != 0 {
+		t.Fatalf("%+v %v\n%s", res, err, r.log())
+	}
+	var order []string
+	for _, run := range r.remote.Runs {
+		if run.Script == "install it" {
+			order = append(order, run.Env["DYMPLOY_TARGET"])
+		}
+	}
+	if strings.Join(order, ",") != "staging,production" {
+		t.Fatalf("one at a time, in the order of the application: %v", order)
+	}
+}
+
+func TestADefinitionThatNamesATargetKeepsItAndItMustBeOneOfTheApplication(t *testing.T) {
+	r := newDeployRig(t, withDeploy, true)
+	r.params = `{"allowed_targets":["staging"]}`
+	if _, err := r.do(context.Background()); err == nil || !strings.Contains(err.Error(), "not accepted for this application") || len(r.eng.Created) != 0 {
+		t.Fatalf("a named target outside the application is refused before building: %v", err)
+	}
+}
+
+func TestADefinitionWithNoTargetNeedsAnApplicationThatSaysWhere(t *testing.T) {
+	for name, params := range map[string]string{
+		"not an application":        "",
+		"no destinations at all":    `{"allowed_targets":[]}`,
+		"only the build parameters": `{"build_params":{"A":"b"}}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newDeployRig(t, targetless(), true)
+			r.params = params
+			res, err := r.do(context.Background())
+			if err != nil || res.ExitCode != deploy.ExitTargetDenied {
+				t.Fatalf("res=%+v err=%v\n%s", res, err, r.log())
+			}
+			if log := r.log(); !strings.Contains(log, "does not say where to deploy") || !strings.Contains(log, "nothing was built") {
+				t.Fatalf("the message must say what is missing:\n%s", log)
+			}
+			if len(r.eng.Created) != 0 || len(r.remote.Dialed) != 0 || r.released != 1 {
+				t.Fatalf("nothing may run: containers=%d dialed=%d released=%d", len(r.eng.Created), len(r.remote.Dialed), r.released)
+			}
+		})
+	}
+}
+
+func TestAFailedDeploymentOfADefinitionWithNoTargetCanBeRetried(t *testing.T) {
+	r := newDeployRig(t, targetless(), true)
+	r.params = `{"allowed_targets":["production"]}`
+	r.remote.Handle = func(s string) (int, string, bool) {
+		if s == "probe" {
+			return 1, "", false
+		}
+		return 0, "", false
+	}
+	result, err := r.do(context.Background())
+	if err != nil || result.ExitCode != deploy.ExitCheck {
+		t.Fatalf("%+v %v", result, err)
+	}
+	input, _ := json.Marshal(provider.Event{Provider: "github", Owner: "acme", Repo: "app", Commit: commit, Branch: "main"})
+	task := runner.Task{JobID: "job-1", Name: "github/acme/app", Input: input, Params: json.RawMessage(r.params)}
+	next, err := r.run.RetryInput(context.Background(), task, result.Details)
+	if err != nil {
+		t.Fatalf("the plan names no target, the ones to retry come from what happened: %v", err)
+	}
+	r.eng.PingErr = errors.New("engine offline: retry must not build")
+	r.remote.Handle = nil
+	rep := runner.NewLineReporter(func(runner.Stream, string) {})
+	defer rep.Close()
+	task.JobID, task.Input, task.Log = "job-2", next, rep
+	if res, err := r.run.Run(context.Background(), task); err != nil || res.ExitCode != 0 {
+		t.Fatalf("%+v %v", res, err)
+	}
+	// and a retry cannot go to a target the application does not accept
+	task.Params = json.RawMessage(`{"allowed_targets":["staging"]}`)
+	if _, err := r.run.Run(context.Background(), task); err == nil {
+		t.Fatal("a retry to a target outside the application was accepted")
 	}
 }

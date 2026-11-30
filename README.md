@@ -122,6 +122,7 @@ cd my-repository
 dymploy validate                                  # the file is well formed
 dymploy try                                       # build and pack it here, like a job would
 dymploy try --deploy --config etc/config.yaml     # and deliver it to the target the file names
+dymploy try --deploy --config etc/config.yaml --target web-dev   # where an application would say, if the file names none
 dymploy try --params-file params.env              # with the build params an application would give (NAME=VALUE lines)
 ```
 
@@ -289,7 +290,11 @@ less. Submodules are not supported by this runner.
 If `dymploy.yaml` has a `deploy` section, the job ends with it: the artifact is delivered to the named **target**. A
 target is a machine, where the steps run (below), or a bucket of an S3 server (`kind: s3`), where the files of the
 artifact are put: see `docs/dymploy-yaml.md`, *Buckets*. Either way the target is defined in the daemon's configuration
-(`targets`, see `examples/config/`), never in the repository. For a machine, the steps of `dymploy.yaml` run there:
+(`targets`, see `examples/config/`), never in the repository. The definition may also **name no target**: a run for an
+application accepted on this builder then goes where the application says, to the destinations that a person accepted for it
+(one at a time, in the application's order), so that the same file serves development and production and merging the one into
+the other carries no target. A run that is not for such an application fails **before building** (exit code 4): see
+`docs/dymploy-yaml.md`, *Where it deploys*, and `examples/app-destination.yaml`. For a machine, the steps of `dymploy.yaml` run there:
 
 - `host`, `port`, `user`; `key_file` (a private key without passphrase, mode 0600 at most) and `known_hosts` (the host key
   must be listed: nothing is trusted on first use, and a changed host key is refused).
