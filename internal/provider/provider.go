@@ -30,9 +30,27 @@ type Event struct {
 	Branch         string // set when the ref is a branch
 	Tag            string // set when the ref is a tag
 	Commit         string // the commit to build
+	Before         string // previous commit in a push event, if known
+	ChangedFiles   string // newline-separated changed paths in a push event
+	HasFileList    bool   // true when ChangedFiles reflects the push's file list
 	Deleted        bool   // the branch or tag was deleted (there is nothing to build)
 	InstallationID int64  // host-specific installation of the app, 0 if the host has none
 	CloneURL       string
+}
+
+// ChangedPaths returns the changed file paths recorded on a push event.
+func (e Event) ChangedPaths() []string {
+	if e.ChangedFiles == "" {
+		return nil
+	}
+	parts := strings.Split(e.ChangedFiles, "\n")
+	out := make([]string, 0, len(parts))
+	for _, p := range parts {
+		if p != "" {
+			out = append(out, p)
+		}
+	}
+	return out
 }
 
 // Errors a provider returns from ParseWebhook. The receiver maps them to responses.

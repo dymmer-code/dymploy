@@ -37,6 +37,9 @@ func (v *validator) add(p, format string, a ...any) {
 
 func (m *Manifest) validate() Errors {
 	v := &validator{}
+	if m.On != nil {
+		v.trigger(m.On)
+	}
 	v.build(&m.Build)
 	switch {
 	case m.HasArtifact():
@@ -48,6 +51,33 @@ func (m *Manifest) validate() Errors {
 		v.deploy(m.Deploy)
 	}
 	return v.errs
+}
+
+func (v *validator) trigger(t *Trigger) {
+	v.patterns("on.branches", t.Branches, false)
+	v.patterns("on.tags", t.Tags, false)
+	v.patterns("on.paths", t.Paths, true)
+}
+
+func (v *validator) patterns(field string, list []string, isPath bool) {
+	if len(list) > 50 {
+		v.add(field, "at most 50 patterns (got %d)", len(list))
+		return
+	}
+	for i, p := range list {
+		loc := fmt.Sprintf("%s[%d]", field, i)
+		if p == "" || len(p) > 300 || strings.ContainsAny(p, "\x00\n\r") {
+			v.add(loc, "must be 1..300 characters without NUL or newline")
+			continue
+		}
+		if isPath {
+			clean := strings.TrimPrefix(p, "!")
+			if clean == "" || strings.HasPrefix(clean, "/") || strings.Contains(clean, "\\") ||
+				strings.Contains("/"+clean+"/", "/../") {
+				v.add(loc, "%q must be a relative path pattern without ..", p)
+			}
+		}
+	}
 }
 
 func (v *validator) build(b *Build) {

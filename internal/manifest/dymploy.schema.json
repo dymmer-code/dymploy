@@ -9,11 +9,22 @@
   "dependentRequired": {"deploy": ["artifact"]},
   "properties": {
     "version": {"const": 1, "description": "Format version. Always 1 for now."},
+    "on": {"$ref": "#/$defs/on"},
     "build": {"$ref": "#/$defs/build"},
     "artifact": {"$ref": "#/$defs/artifact"},
     "deploy": {"$ref": "#/$defs/deploy"}
   },
   "$defs": {
+    "on": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Optional trigger filters (branches, tags, and changed file paths).",
+      "properties": {
+        "branches": {"type": "array", "maxItems": 50, "items": {"type": "string", "minLength": 1, "maxLength": 300}},
+        "tags": {"type": "array", "maxItems": 50, "items": {"type": "string", "minLength": 1, "maxLength": 300}},
+        "paths": {"type": "array", "maxItems": 50, "items": {"type": "string", "minLength": 1, "maxLength": 300}}
+      }
+    },
     "duration": {"type": "string", "pattern": "^[0-9]+(\\.[0-9]+)?(ms|s|m|h)([0-9]+(\\.[0-9]+)?(ms|s|m))*$", "description": "A duration with a unit, such as 30s, 20m or 1h. A bare number is not accepted."},
     "env": {"type": "object", "maxProperties": 100, "propertyNames": {"pattern": "^[A-Za-z_][A-Za-z0-9_]{0,99}$"}, "additionalProperties": {"type": "string", "maxLength": 4096}, "description": "Environment variables. Names starting with DYMPLOY_ are reserved."},
     "relativePath": {"type": "string", "minLength": 1, "maxLength": 300, "pattern": "^[^/\\\\-][^\\\\]*$", "not": {"pattern": "(^|/)\\.\\.(/|$)"}, "description": "A relative path that stays inside its base."},

@@ -149,3 +149,33 @@ func TestNewRejectsAnEmptySecret(t *testing.T) {
 		t.Fatal("a provider without secret would accept anything")
 	}
 }
+
+func TestPushCollectsChangedFiles(t *testing.T) {
+	body := `{
+		"ref": "refs/heads/main",
+		"before": "0000000000000000000000000000000000000000",
+		"after": "def456",
+		"repository": {"name": "kividex", "owner": {"login": "altenwald"}},
+		"commits": [
+			{"added": ["blog/posts/new.md"], "modified": ["blog/config.toml"]},
+			{"removed": ["blog/old.md"], "modified": ["blog/posts/new.md"]}
+		]
+	}`
+	ev, err := newProvider(t).ParseWebhook(req("push", body, sign(body, secret)))
+	if err != nil {
+		t.Fatalf("ParseWebhook: %v", err)
+	}
+	if !ev.HasFileList {
+		t.Fatal("expected HasFileList to be true")
+	}
+	got := ev.ChangedPaths()
+	want := []string{"blog/config.toml", "blog/old.md", "blog/posts/new.md"}
+	if len(got) != len(want) {
+		t.Fatalf("got %v, want %v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("got %v, want %v", got, want)
+		}
+	}
+}

@@ -26,9 +26,17 @@ const MaxSize = 64 << 10
 // Manifest is a parsed and validated dymploy.yaml.
 type Manifest struct {
 	Version  int      `yaml:"version"`
+	On       *Trigger `yaml:"on"`
 	Build    Build    `yaml:"build"`
 	Artifact Artifact `yaml:"artifact"`
 	Deploy   *Deploy  `yaml:"deploy"`
+}
+
+// Trigger limits when a manifest runs (by branch, tag, or changed file paths).
+type Trigger struct {
+	Branches []string `yaml:"branches"`
+	Tags     []string `yaml:"tags"`
+	Paths    []string `yaml:"paths"`
 }
 
 // Build says how the artifact is produced, inside containers.
@@ -251,6 +259,37 @@ func Find(fsys fs.FS) (string, error) {
 		return "dymploy.yml", nil
 	}
 	return "", ErrNotFound
+}
+
+// FindAll returns all manifest paths in fsys: the root dymploy.yaml/yml (if present) followed by
+// sorted *.yaml / *.yml files in dymploy.d/. Returns ErrNotFound if none exist.
+func FindAll(fsys fs.FS) ([]string, error) {
+	var names []string
+	root, err := Find(fsys)
+	if err != nil && !errors.Is(err, ErrNotFound) {
+		return nil, err
+	}
+	if root != "" {
+		names = append(names, root)
+	}
+	entries, err := fs.ReadDir(fsys, "dymploy.d")
+	if err == nil {
+		for _, ent := range entries {
+			if ent.IsDir() {
+				continue
+			}
+			ext := path.Ext(ent.Name())
+			if ext == ".yaml" || ext == ".yml" {
+				names = append(names, path.Join("dymploy.d", ent.Name()))
+			}
+		}
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return nil, err
+	}
+	if len(names) == 0 {
+		return nil, ErrNotFound
+	}
+	return names, nil
 }
 
 // CheckFiles verifies that the files the manifest refers to exist in the repository.

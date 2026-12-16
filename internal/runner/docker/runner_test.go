@@ -911,3 +911,59 @@ func TestAFailedDeploymentOfADefinitionWithNoTargetCanBeRetried(t *testing.T) {
 		t.Fatal("a retry to a target outside the application was accepted")
 	}
 }
+
+func TestDropInManifestsFilterByPathAndBranch(t *testing.T) {
+	r := newRig(t, "")
+	os.Remove(filepath.Join(r.repo, "dymploy.yaml"))
+	r.file("dymploy.d/web.yaml", `version: 1
+on:
+  branches: [main]
+  paths: ["web/**"]
+build:
+  image: {from: "alpine:3"}
+  steps: [{run: "echo build-web"}]
+`)
+	r.file("dymploy.d/blog.yaml", `version: 1
+on:
+  branches: [main]
+  paths: ["blog/**"]
+build:
+  image: {from: "alpine:3"}
+  steps: [{run: "echo build-blog"}]
+`)
+	r.run, _ = docker.New(docker.Config{
+		Engine: r.eng, ArtifactsDir: r.arts, CacheDir: r.cache, User: "1:1",
+		Source: func(_ context.Context, _ runner.Task) (string, func(), provider.Event, error) {
+			return r.repo, func() {}, provider.Event{
+				Provider:     "github",
+				Owner:        "altenwald",
+				Repo:         "kividex",
+				Branch:       "main",
+				Commit:       commit,
+				ChangedFiles: "blog/posts/new.md",
+				HasFileList:  true,
+			}, nil
+		},
+	})
+	var logs []string
+	rep := runner.NewLineReporter(func(_ runner.Stream, line string) {
+		logs = append(logs, line)
+	})
+	defer rep.Close()
+
+	res, err := r.run.Run(context.Background(), runner.Task{JobID: "job-dropin", Log: rep})
+	if err != nil || res.ExitCode != 0 {
+		t.Fatalf("res=%+v err=%v logs=%v", res, err, logs)
+	}
+	if len(r.eng.Created) != 1 {
+		t.Fatalf("expected only 1 container (blog.yaml), got %d", len(r.eng.Created))
+	}
+	cmd := strings.Join(r.eng.Created[0].Cmd, " ")
+	if !strings.Contains(cmd, "build-blog") {
+		t.Fatalf("expected build-blog container, got %q", cmd)
+	}
+	joined := strings.Join(logs, "\n")
+	if !strings.Contains(joined, "skipping dymploy.d/web.yaml") {
+		t.Fatalf("expected skip message for web.yaml in logs: %s", joined)
+	}
+}

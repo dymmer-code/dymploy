@@ -110,11 +110,47 @@ func (r *Runner) Run(ctx context.Context, t runner.Task) (runner.Result, error) 
 	defer release()
 	log := t.Log
 
-	m, bad := readManifest(dir)
+	manifests, bad := readManifests(dir)
 	if bad != "" {
 		log.Stderr().Write([]byte(bad + "\n"))
 		log.System("dymploy.yaml is not usable: nothing was built")
 		return runner.Result{ExitCode: ExitBadManifest}, nil
+	}
+
+	multi := len(manifests) > 1
+	ran := 0
+	var lastRes runner.Result
+	for _, nm := range manifests {
+		if ok, reason := nm.Manifest.Matches(ev); !ok {
+			log.System(fmt.Sprintf("skipping %s: %s", nm.Name, reason))
+			continue
+		}
+		ran++
+		res, err := r.runManifest(ctx, t, dir, ev, nm, params, multi)
+		if err != nil || res.ExitCode != 0 {
+			return res, err
+		}
+		lastRes = res
+	}
+	if ran == 0 {
+		log.System("no manifests matched this event: nothing was built")
+	}
+	return lastRes, nil
+}
+
+func (r *Runner) runManifest(
+	ctx context.Context,
+	t runner.Task,
+	dir string,
+	ev provider.Event,
+	nm manifest.NamedManifest,
+	params Params,
+	multi bool,
+) (runner.Result, error) {
+	log := t.Log
+	m := nm.Manifest
+	if multi {
+		log.System(fmt.Sprintf("=== %s ===", nm.Name))
 	}
 	log.System("manifest: " + m.Summary())
 
@@ -158,7 +194,11 @@ func (r *Runner) Run(ctx context.Context, t runner.Task) (runner.Result, error) 
 		return runner.Result{ExitCode: ExitBadManifest}, nil
 	}
 
-	b := &build{r: r, t: t, m: m, ev: ev, dir: dir, id: safe(t.JobID), limits: limits, cacheScope: params.CacheScope, params: params.BuildParams}
+	id := safe(t.JobID)
+	if multi {
+		id = safe(t.JobID + "-" + strings.TrimSuffix(filepath.Base(nm.Name), filepath.Ext(nm.Name)))
+	}
+	b := &build{r: r, t: t, m: m, ev: ev, dir: dir, id: id, limits: limits, cacheScope: params.CacheScope, params: params.BuildParams}
 	if names := sortedNames(params.BuildParams); len(names) > 0 {
 		log.System("build params: " + strings.Join(names, ", ")) // the names, never the values
 	}
@@ -167,10 +207,7 @@ func (r *Runner) Run(ctx context.Context, t runner.Task) (runner.Result, error) 
 	}
 	var plan []byte
 	if m.HasDeploy() && !r.cfg.NoDeploy {
-		plan, err = os.ReadFile(filepath.Join(dir, "dymploy.yaml"))
-		if os.IsNotExist(err) {
-			plan, err = os.ReadFile(filepath.Join(dir, "dymploy.yml"))
-		}
+		plan, err = os.ReadFile(filepath.Join(dir, nm.Name))
 		if err != nil {
 			return runner.Result{}, err
 		}
@@ -185,8 +222,8 @@ func (r *Runner) Run(ctx context.Context, t runner.Task) (runner.Result, error) 
 	return b.deploy(ctx, targets)
 }
 
-// readManifest returns the manifest of the working copy, or a message for the log.
-func readManifest(dir string) (*manifest.Manifest, string) { return manifest.ReadDir(dir) }
+// readManifests returns all manifests of the working copy, or a message for the log.
+func readManifests(dir string) ([]manifest.NamedManifest, string) { return manifest.ReadAllDir(dir) }
 
 type build struct {
 	r   *Runner
