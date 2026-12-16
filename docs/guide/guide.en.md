@@ -24,7 +24,7 @@ Three things live in three different places, and a deployment works only when th
 ## Prepare the repository
 {: #repository}
 
-1. Create `dymploy.yaml` in the root of the repository (`version: 1` is required).
+1. Create `dymploy.yaml` in the root of the repository (`version: 1` is required) — or multiple manifests under `dymploy.d/*.yaml` for monorepos.
 2. Try it on your machine, before pushing anything: see [Try it before you push](#try).
 3. Commit it to the branch the app deploys.
 
@@ -35,6 +35,31 @@ dymploy validate
 ```
 
 Pick the example that is closest to your project and adjust it.
+
+### Monorepos (`dymploy.d/*.yaml`)
+{: #monorepo}
+
+If a repository holds several independent deliverables (for example a web app under `web/` and a static blog under `blog/`), place one manifest per pipeline in `dymploy.d/*.yaml` and filter when each runs with `on`:
+
+```yaml
+version: 1
+
+on:
+  branches: [main]
+  paths: ["blog/**"]
+
+build:
+  image: {from: "erlang:29"}
+  steps:
+    - run: echo "build blog"
+
+artifact:
+  paths: ["site/*"]
+
+deploy:
+  target: garage-kividex
+  path: blog/
+```
 
 ### An Elixir release
 {: #elixir}

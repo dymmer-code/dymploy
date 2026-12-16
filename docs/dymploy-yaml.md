@@ -1,8 +1,6 @@
 # dymploy.yaml: format reference (version 1)
 
-The file every repository carries in its root (`dymploy.yaml` or `dymploy.yml`, not both). It says how to build,
-what to pack and, optionally, where to deploy. Check it with `dymploy validate`, try it with `dymploy try`, and give
-your editor the JSON Schema (`dymploy schema`).
+The file every repository carries in its root (`dymploy.yaml` or `dymploy.yml`, not both), or multiple manifest files under `dymploy.d/*.yaml` (or `.yml`) for monorepos. It says when to run, how to build, what to pack and, optionally, where to deploy. Check it with `dymploy validate`, try it with `dymploy try`, and give your editor the JSON Schema (`dymploy schema`).
 
 ## Principles
 
@@ -21,6 +19,10 @@ your editor the JSON Schema (`dymploy schema`).
 
 ```yaml
 version: 1                  # required; the format version this dymploy understands
+on:                         # optional; trigger filters (useful in dymploy.d/*.yaml)
+  branches: [main]          # glob patterns for branches
+  tags: ["v*"]              # glob patterns for tags
+  paths: ["web/**"]         # glob patterns for changed files (supports !exclusions)
 build:                      # required
   image: …                  # the environment: from (an image) or dockerfile (one of the repository), exactly one
   env: {…}                  # variables for every step
@@ -47,6 +49,14 @@ deploy:                     # optional; without it the job only builds
 
 A job with **neither `artifact` nor `deploy`** only checks the code (tests, linters): it builds, runs its steps and
 succeeds or fails with them.
+
+## on (triggers)
+
+Optional filters that decide whether a manifest runs for a given event (especially useful when a repository has multiple manifests in `dymploy.d/*.yaml`):
+
+- **`branches`**: list of glob patterns (`*`, `**`, `?`, `!exclusion`). Matched against the push branch name. If `branches` is set and `tags` is not, tag pushes do not run this manifest.
+- **`tags`**: list of glob patterns matched against the tag name. If `tags` is set and `branches` is not, branch pushes do not run this manifest.
+- **`paths`**: list of relative path glob patterns (`*`, `**`, `?`, `!exclusion`) matched against the files added, modified, or removed in a webhook push. If a job is started manually without a commit file list, `paths` does not block it.
 
 ## build
 

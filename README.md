@@ -148,8 +148,7 @@ jpg, gif or webp) and are written as relative paths.
 
 ## The `dymploy.yaml` file
 
-Every repository that dymploy builds has a `dymploy.yaml` in its root. It says how to build (in Docker), what to
-pack, and where to deploy; see `examples/` for complete files (a release, a static site, a book). Check yours before pushing, and give your editor the schema:
+Every repository that dymploy builds has a `dymploy.yaml` in its root (or multiple manifests in `dymploy.d/*.yaml`, optionally filtered with `on.branches`, `on.tags`, and `on.paths`). It says how to build (in Docker), what to pack, and where to deploy; see `examples/` for complete files (a release, a static site, a book). Check yours before pushing, and give your editor the schema:
 
 ```sh
 dymploy validate            # looks for dymploy.yaml in the current directory; reports every problem at once

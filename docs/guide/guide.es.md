@@ -24,7 +24,7 @@ Tres cosas viven en tres sitios distintos, y un despliegue solo funciona cuando 
 ## Preparar el repositorio
 {: #repository}
 
-1. Crea `dymploy.yaml` en la raíz del repositorio (`version: 1` es obligatorio).
+1. Crea `dymploy.yaml` en la raíz del repositorio (`version: 1` es obligatorio), o varios manifiestos en `dymploy.d/*.yaml` para monorepos.
 2. Pruébalo en tu máquina antes de subir nada: mira [Pruébalo antes de subirlo](#try).
 3. Súbelo a la rama que despliega la app.
 
@@ -35,6 +35,31 @@ dymploy validate
 ```
 
 Elige el ejemplo más parecido a tu proyecto y ajústalo.
+
+### Monorepos (`dymploy.d/*.yaml`)
+{: #monorepo}
+
+Si un repositorio contiene varios proyectos independientes (por ejemplo una aplicación web en `web/` y un blog estático en `blog/`), puedes crear un manifiesto por pipeline en `dymploy.d/*.yaml` y filtrar cuándo se ejecuta cada uno con `on`:
+
+```yaml
+version: 1
+
+on:
+  branches: [main]
+  paths: ["blog/**"]
+
+build:
+  image: {from: "erlang:29"}
+  steps:
+    - run: echo "build blog"
+
+artifact:
+  paths: ["site/*"]
+
+deploy:
+  target: garage-kividex
+  path: blog/
+```
 
 ### Una release de Elixir
 {: #elixir}
