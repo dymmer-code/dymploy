@@ -28,6 +28,7 @@ type Repository struct {
 }
 type Target struct {
 	Name   string `json:"name"`
+	Kind   string `json:"kind,omitempty"`
 	HostID string `json:"host_id"`
 	Host   string `json:"host"`
 	Port   int    `json:"port"`

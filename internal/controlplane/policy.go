@@ -53,12 +53,21 @@ func CheckLocal(cfg *config.Config, a Application) error {
 	seen := map[string]bool{}
 	for _, r := range a.Targets {
 		t, ok := cfg.Targets[r.Name]
-		if !ok || seen[r.Name] || (t.Kind != "" && t.Kind != config.KindSSH) || !sameHost(t.Host, r) ||
+		if !ok || seen[r.Name] {
+			return fmt.Errorf("target %q differs from the local catalogue", r.Name)
+		}
+		seen[r.Name] = true
+		if r.Kind == config.KindS3 {
+			if t.Kind != config.KindS3 {
+				return fmt.Errorf("target %q differs from the local catalogue", r.Name)
+			}
+			continue
+		}
+		if (t.Kind != "" && t.Kind != config.KindSSH) || !sameHost(t.Host, r) ||
 			portOrDefault(t.Port) != portOrDefault(r.Port) || t.User != r.User ||
 			uploadDirOrDefault(t.UploadDir) != uploadDirOrDefault(r.UploadDir) {
 			return fmt.Errorf("target %q differs from the local catalogue", r.Name)
 		}
-		seen[r.Name] = true
 		if cfg.ControlPlane.SSHKeys[r.SSHKeyRef] != t.KeyFile || cfg.ControlPlane.KnownHosts[r.KnownHostsRef] != t.KnownHosts {
 			return fmt.Errorf("target %q has unbound credential references", r.Name)
 		}

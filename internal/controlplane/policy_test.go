@@ -125,3 +125,28 @@ func TestTheAddressesOfAHostDoNotChangeWhatWasAccepted(t *testing.T) {
 		t.Fatal("the digest ignores the user")
 	}
 }
+
+func TestCheckLocalAllowsS3Targets(t *testing.T) {
+	cfg := localConfig(config.TargetConfig{Host: "10.0.0.7", User: "deploy"})
+	cfg.Targets["garage-blog"] = config.TargetConfig{Kind: config.KindS3, Bucket: "kividex", Endpoint: "http://192.168.1.52:3900"}
+
+	a := Application{
+		Repository: Repository{Provider: "github", Owner: "acme", Name: "app"},
+		Targets: []Target{
+			{Name: "app", Host: "10.0.0.7", Port: 22, User: "deploy", SSHKeyRef: "app", KnownHostsRef: "app"},
+			{Name: "garage-blog", Kind: config.KindS3},
+		},
+	}
+	if err := CheckLocal(cfg, a); err != nil {
+		t.Fatalf("expected S3 target to pass CheckLocal, got: %v", err)
+	}
+
+	// An S3 target in the control plane cannot point to a local SSH target.
+	bad := Application{
+		Repository: Repository{Provider: "github", Owner: "acme", Name: "app"},
+		Targets:    []Target{{Name: "app", Kind: config.KindS3}},
+	}
+	if CheckLocal(cfg, bad) == nil {
+		t.Fatal("expected S3 kind against SSH target to fail")
+	}
+}
