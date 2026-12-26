@@ -12,6 +12,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/dymmer-code/dymploy/internal/job"
 	bolt "go.etcd.io/bbolt"
 )
 
@@ -98,6 +99,20 @@ func trimRef(ref, prefix string) string {
 }
 func (a Application) RepositoryName() string {
 	return a.Repository.Provider + "/" + a.Repository.Owner + "/" + a.Repository.Name
+}
+
+// SecretsSources are the secrets sources of the destinations that say one, by target name.
+func (a Application) SecretsSources() map[string]job.SecretsSource {
+	var out map[string]job.SecretsSource
+	for _, t := range a.Targets {
+		if s := t.SecretsSource; s != nil {
+			if out == nil {
+				out = map[string]job.SecretsSource{}
+			}
+			out[t.Name] = job.SecretsSource{Project: s.Project, Environment: s.Environment, Deployment: s.Deployment}
+		}
+	}
+	return out
 }
 func (a Application) TargetNames() []string {
 	out := make([]string, 0, len(a.Targets))

@@ -147,6 +147,10 @@ func (e *Enqueuer) SubmitScoped(ctx context.Context, ev provider.Event, origin j
 	if len(origin.ParamValues) > 0 {
 		params["build_params"] = origin.ParamValues
 	}
+	// Whose secrets each destination is given, as the application accepted it.
+	if len(origin.SecretsSources) > 0 {
+		params["secrets_sources"] = origin.SecretsSources
+	}
 	raw, err := json.Marshal(params)
 	if err != nil {
 		return job.Job{}, err

@@ -136,6 +136,7 @@ func (r *Runner) retryDeploy(ctx context.Context, t runner.Task, req deployRetry
 	if err != nil {
 		return runner.Result{ExitCode: deploy.ExitTargetDenied}, nil
 	}
+	params.applySecretsSources(targets)
 	// Give the retry its own verified artifact so normal age-based pruning of the old run is harmless.
 	id := safe(t.JobID)
 	if id == "" || id == req.ArtifactJob {

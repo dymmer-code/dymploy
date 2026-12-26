@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"github.com/dymmer-code/dymploy/internal/buildparam"
+	"github.com/dymmer-code/dymploy/internal/deploy"
+	"github.com/dymmer-code/dymploy/internal/job"
 	"github.com/dymmer-code/dymploy/internal/manifest"
 )
 
@@ -20,6 +22,9 @@ type Params struct {
 	// BuildParams are the variables of environment the application gives to this run (backlog dymploy #42): the build and the
 	// deployment get them below the env of each step and below dymploy's own variables.
 	BuildParams map[string]string `json:"build_params"`
+	// SecretsSources says, by target, whose secrets the application's destinations are given; they take the place of the
+	// source the target has in the configuration.
+	SecretsSources map[string]job.SecretsSource `json:"secrets_sources"`
 	// Depth and Submodules are for the clone that precedes the build. Submodules are refused: a build
 	// could alter the git directories of its submodules and have the daemon run what it planted.
 	Depth      int  `json:"depth"`
@@ -180,6 +185,21 @@ func (p Params) fillTargets(d *manifest.Deploy) error {
 	}
 	d.Target, d.Targets = "", slices.Clone(p.AllowedTargets)
 	return nil
+}
+
+// applySecretsSources makes the targets of this run ask for the secrets the application says. The specification is
+// copied: the configured target is shared with other runs.
+func (p Params) applySecretsSources(targets []deploy.Target) {
+	for i := range targets {
+		source, ok := p.SecretsSources[targets[i].Name]
+		if !ok || targets[i].Secrets == nil {
+			continue
+		}
+		spec := *targets[i].Secrets
+		spec.Project, spec.Environment, spec.Deployment = source.Project, source.Environment, source.Deployment
+		spec.FromApplication = true
+		targets[i].Secrets = &spec
+	}
 }
 
 func (p Params) authorizeTargets(names []string) error {

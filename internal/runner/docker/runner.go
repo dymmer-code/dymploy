@@ -185,6 +185,7 @@ func (r *Runner) runManifest(
 			log.System("nothing was built")
 			return runner.Result{ExitCode: deploy.ExitTargetDenied}, nil
 		}
+		params.applySecretsSources(targets)
 	}
 
 	limits, err := params.resolve(m.Build.Limits)

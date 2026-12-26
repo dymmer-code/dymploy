@@ -152,3 +152,28 @@ func TestOnlySuccessfulDeploymentsRecordSecrets(t *testing.T) {
 		t.Fatal("kept secrets tracking for a no-secrets definition")
 	}
 }
+
+// A later comparison, also after a restart, asks for the secrets of the same source the application named.
+func TestTheSecretsStateAsksForTheSourceTheApplicationSaid(t *testing.T) {
+	dir := t.TempDir()
+	targets := deploy.NewTargets()
+	tg := target()
+	tg.Secrets = &deploy.SecretsSpec{Command: []string{"source"}}
+	targets.Set(map[string]deploy.Target{tg.Name: tg})
+	src := &fakeSecrets{data: []byte("a")}
+	state, err := deploy.NewSecretState(dir, targets, src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	said := *tg.Secrets
+	said.Project, said.Environment, said.FromApplication = "Shop", "prod", true
+	if err := state.RecordFrom(tg.Name, src.data, said); err != nil {
+		t.Fatal(err)
+	}
+	if state, err = deploy.NewSecretState(dir, targets, src); err != nil {
+		t.Fatal(err)
+	}
+	if got := state.Check(context.Background(), tg.Name); got.State != "current" || src.spec.Project != "Shop" || src.spec.Environment != "prod" {
+		t.Fatalf("%+v %+v", got, src.spec)
+	}
+}

@@ -69,6 +69,17 @@ type Origin struct {
 	// uses them again. They are not part of the record (json:"-"): neither the store nor what is shown to the control
 	// plane ever carries them.
 	ParamValues map[string]string `json:"-"`
+	// SecretsSources says, by target, whose secrets the application's secrets command is asked for. Like ParamValues it
+	// is on its way to the runner's parameters and is not part of the record.
+	SecretsSources map[string]SecretsSource `json:"-"`
+}
+
+// SecretsSource is the project, the environment and the deployment (empty: the environment's own) of the secrets of a
+// target.
+type SecretsSource struct {
+	Project     string `json:"project"`
+	Environment string `json:"environment"`
+	Deployment  string `json:"deployment,omitempty"`
 }
 
 // Job is one unit of work and its history.

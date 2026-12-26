@@ -79,6 +79,8 @@ type SecretsSpec struct {
 	// Project, Environment and Deployment say whose secrets are asked for; the command gets them as variables of
 	// environment (see secretcmd). All empty means the command knows by itself, as it always did.
 	Project, Environment, Deployment string
+	// FromApplication says that the three above come from the application of this run and not from the configuration.
+	FromApplication bool
 }
 
 // SecretFetcher obtains secrets at deployment time. The bytes are opaque to dymploy: they are put on the
@@ -303,7 +305,7 @@ func (d *Deployer) Run(parent context.Context, r Request) (result int, runErr er
 		if result == 0 && runErr == nil && d.SecretState != nil {
 			var err error
 			if r.Deploy.Secrets {
-				err = d.SecretState.Record(t.Name, secrets)
+				err = d.SecretState.RecordFrom(t.Name, secrets, *t.Secrets)
 			} else {
 				err = d.SecretState.Forget(t.Name)
 			}

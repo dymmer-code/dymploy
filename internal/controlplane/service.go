@@ -95,7 +95,7 @@ func (s *Service) handle(ctx context.Context, c Command) (any, error) {
 		if err != nil {
 			return nil, err
 		}
-		j, err := s.Enqueue(ctx, a, job.Origin{Owner: a.OwnerID, Project: a.ProjectID, Source: s.Catalog.OriginSource(), App: a.ID, Request: c.RequestID, Ref: c.Ref, Definition: a.Digest(), ParamNames: names, ParamValues: values})
+		j, err := s.Enqueue(ctx, a, job.Origin{Owner: a.OwnerID, Project: a.ProjectID, Source: s.Catalog.OriginSource(), App: a.ID, Request: c.RequestID, Ref: c.Ref, Definition: a.Digest(), ParamNames: names, ParamValues: values, SecretsSources: a.SecretsSources()})
 		return safeJob(j), err
 	case "history":
 		limit := c.Limit
@@ -233,5 +233,5 @@ func (s *Service) Associate(ev provider.Event) (*job.Origin, []string) {
 	if err != nil {
 		return nil, nil
 	}
-	return &job.Origin{Trigger: "webhook", Source: s.Catalog.OriginSource(), App: matched.ID, Owner: matched.OwnerID, Project: matched.ProjectID, Definition: matched.Digest(), Request: request, Ref: ev.Ref, ParamNames: names, ParamValues: values}, matched.TargetNames()
+	return &job.Origin{Trigger: "webhook", Source: s.Catalog.OriginSource(), App: matched.ID, Owner: matched.OwnerID, Project: matched.ProjectID, Definition: matched.Digest(), Request: request, Ref: ev.Ref, ParamNames: names, ParamValues: values, SecretsSources: matched.SecretsSources()}, matched.TargetNames()
 }

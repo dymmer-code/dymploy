@@ -573,6 +573,10 @@ same or, if the definition lists the addresses the control plane has for it, whe
 them is among those the local host resolves to. The catalogue still decides where a target
 connects; this is a consistency check on what is accepted. `ssh_keys` and `known_hosts` map opaque references to
 local paths. A nonempty `secrets_ref` must map to that target's existing secret source.
+An application's destination may also say its `secrets_source`. The runs of that application (webhook, Deploy and
+their retries) then ask the target's secrets command for that project, environment and deployment, in the variables
+described under "Whose secrets" above, instead of a `secrets.source` the local target may have. `dymploy secrets` and a
+job that does not belong to an application use the local target's source only.
 The existing local repository/ref/installation policy still applies. Queue limits,
 container resources, secret commands, runner settings and retention cannot be changed
 through this connection.

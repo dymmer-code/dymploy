@@ -24,6 +24,10 @@ type SecretStatus struct {
 type fingerprint struct {
 	Sum string    `json:"hmac"`
 	At  time.Time `json:"deployed_at"`
+	// The source the application of the run named, so that a comparison asks for the same secrets.
+	Project     string `json:"project,omitempty"`
+	Environment string `json:"environment,omitempty"`
+	Deployment  string `json:"deployment,omitempty"`
 }
 type SecretState struct {
 	mu      sync.Mutex
@@ -88,13 +92,22 @@ func (s *SecretState) sum(name string, data []byte) string {
 	return hex.EncodeToString(m.Sum(nil))
 }
 func (s *SecretState) Record(name string, data []byte) error {
+	return s.RecordFrom(name, data, SecretsSpec{})
+}
+
+// RecordFrom is Record for secrets fetched as spec says.
+func (s *SecretState) RecordFrom(name string, data []byte, spec SecretsSpec) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	next := map[string]fingerprint{}
 	for k, v := range s.records {
 		next[k] = v
 	}
-	next[name] = fingerprint{s.sum(name, data), time.Now().UTC()}
+	rec := fingerprint{Sum: s.sum(name, data), At: time.Now().UTC()}
+	if spec.FromApplication {
+		rec.Project, rec.Environment, rec.Deployment = spec.Project, spec.Environment, spec.Deployment
+	}
+	next[name] = rec
 	if err := s.save(next); err != nil {
 		return err
 	}
@@ -158,7 +171,11 @@ func (s *SecretState) Check(ctx context.Context, name string) SecretStatus {
 	if ok && exists && t.Secrets != nil && s.source != nil {
 		ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 		defer cancel()
-		if data, err := s.source.Fetch(ctx, *t.Secrets); err == nil {
+		spec := *t.Secrets
+		if rec.Project != "" {
+			spec.Project, spec.Environment, spec.Deployment = rec.Project, rec.Environment, rec.Deployment
+		}
+		if data, err := s.source.Fetch(ctx, spec); err == nil {
 			out.State = "changed"
 			if hmac.Equal([]byte(s.sum(name, data)), []byte(rec.Sum)) {
 				out.State = "current"
