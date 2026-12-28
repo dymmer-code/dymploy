@@ -2,8 +2,10 @@ package manifest
 
 import (
 	"fmt"
+	"maps"
 	"path"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 )
@@ -234,6 +236,7 @@ func (v *validator) deploy(d *Deploy) {
 		v.add("deploy.path", "%q is not a valid path: relative, inside the bucket", d.Path)
 	}
 	v.deploySteps("deploy.steps", d.Steps, true)
+	v.noReturn(d)
 	v.deploySteps("deploy.steps_undo", d.StepsUndo, false)
 	if d.HasPositionalSteps() && d.MaxParallel != nil && *d.MaxParallel > 1 {
 		v.add("deploy.max_parallel", "run_first and run_last need the targets one after another: leave it at 1")
@@ -268,6 +271,32 @@ func (v *validator) deploy(d *Deploy) {
 			v.add("deploy.after.steps", "an after section needs at least one step")
 		}
 		v.deploySteps("deploy.after.steps", d.After.Steps, true)
+	}
+}
+
+// noReturn checks no_return: one step of deploy.steps at most, and nowhere else.
+func (v *validator) noReturn(d *Deploy) {
+	marked := 0
+	for i, s := range d.Steps {
+		if s.NoReturn {
+			if marked++; marked > 1 {
+				v.add(fmt.Sprintf("deploy.steps[%d].no_return", i), "there is one point of no return: mark a single step")
+			}
+		}
+	}
+	other := map[string][]DeployStep{"deploy.steps_undo": d.StepsUndo, "deploy.secrets_steps": d.SecretsSteps, "deploy.secrets_undo": d.SecretsUndo}
+	if d.Finally != nil {
+		other["deploy.finally.steps"] = d.Finally.Steps
+	}
+	if d.After != nil {
+		other["deploy.after.steps"] = d.After.Steps
+	}
+	for _, p := range slices.Sorted(maps.Keys(other)) {
+		for i, s := range other[p] {
+			if s.NoReturn {
+				v.add(fmt.Sprintf("%s[%d].no_return", p, i), "only deploy.steps has a point of no return")
+			}
+		}
 	}
 }
 

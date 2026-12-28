@@ -221,7 +221,7 @@ is found at the next start and marked `interrupted`, never repeated blindly; job
 queue:
   max_concurrent: 2     # jobs running at once
   max_pending: 1000     # jobs allowed to wait; beyond that webhooks get 503
-  on_busy: queue        # queue (wait) | coalesce (replace the waiting one) | reject
+  on_busy: coalesce     # coalesce (the latest wins) | queue (every job runs) | reject (refuse while busy)
   log_max_bytes: 10485760
   keep_jobs: 500        # history bounds for finished jobs (0 = no limit)
   keep_days: 30
@@ -378,12 +378,26 @@ names or stop reasons, only the run number and the exit code. The statuses are s
 their own goroutine, and a GitHub that does not answer costs a warning in the log, never a job; on shutdown the queue lets the
 observer finish, so the end of an aborted run is reported too.
 
+## The latest wins, up to the point of no return
+
+With `on_busy: coalesce` (the default) a new job replaces the older ones of the same repository **and branch or tag** (and of the
+same application, when applications say what to deploy): those waiting never run and the one running is stopped, and each ends
+`aborted` with `superseded by <new job>`. Deployments of other branches just wait their turn. A change of secrets and a
+deployment never replace each other. `queue` runs every job, one after another; `reject` refuses the new one.
+
+Each job has a **point of no return**: from then on it is not stopped, neither by hand (`abort` answers with a conflict) nor by a
+newer job, which waits for it (and is itself replaced by a still newer one). By default it is the first step of `deploy.steps`,
+so a build or an upload can be cut and a deployment never is halfway. `no_return: true` on a later step moves it (see
+[the definition](docs/dymploy-yaml.md#point-of-no-return)). For a bucket it is the first file put, and for `dymploy secrets` the
+first of `secrets_steps`. `dymploy stop` lets such jobs end, within `shutdown_timeout`; the time limits of the definition still apply.
+
 ## Stopping, without a mess
 
 Nothing is stopped by cutting it off. Stopping a **job** and stopping **dymploy** are different commands on purpose, so a
 forgotten argument never stops the wrong thing.
 
-**A job** (`dymploy abort <id> --reason "…"`): a job that has not started never runs. A running one is *asked* to stop: its
+**A job** (`dymploy abort <id> --reason "…"`): a job that has not started never runs. A running one that has not passed its point
+of no return is *asked* to stop: its
 runner stops the processes it started (a build container gets SIGTERM and, after `queue.stop_grace`-ish time, SIGKILL; a deploy
 command over SSH gets TERM, then KILL), releases what it holds, and only then is the job marked `aborted`. The reason, who asked
 and when are written down (`stop_reason`, `stop_requested_at`), the job's log narrates it ("stop requested: …", what the process

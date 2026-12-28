@@ -45,7 +45,7 @@ func (q queueJobs) Logs(id job.ID, after int64, limit int) ([]job.Entry, error) 
 
 // conflict marks the errors that mean "not in this state" so that the API answers 409.
 func conflict(err error) error {
-	for _, c := range []error{queue.ErrFinished, queue.ErrNotFinished, queue.ErrRejected, queue.ErrQueueFull, queue.ErrClosed, queue.ErrDraining} {
+	for _, c := range []error{queue.ErrFinished, queue.ErrCommitted, queue.ErrNotFinished, queue.ErrRejected, queue.ErrQueueFull, queue.ErrClosed, queue.ErrDraining} {
 		if errors.Is(err, c) {
 			return fmt.Errorf("%w: %s", control.ErrConflict, err)
 		}

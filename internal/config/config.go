@@ -264,7 +264,7 @@ func Default() *Config {
 		ArtifactKeepDays: 14,
 		CacheKeepDays:    30,
 		CacheMaxMB:       5120,
-		Queue:            QueueConfig{StopGrace: 30 * time.Second, MaxConcurrent: 2, MaxPending: 1000, OnBusy: "queue", LogMaxBytes: 10 << 20, KeepJobs: 500, KeepDays: 30},
+		Queue:            QueueConfig{StopGrace: 30 * time.Second, MaxConcurrent: 2, MaxPending: 1000, OnBusy: "coalesce", LogMaxBytes: 10 << 20, KeepJobs: 500, KeepDays: 30},
 		Runner:           RunnerConfig{Kind: "dryrun"},
 	}
 }

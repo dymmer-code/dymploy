@@ -253,7 +253,7 @@ func TestMaxConcurrentIsHonoured(t *testing.T) {
 
 func TestOneJobPerNameAndFIFOWithinAName(t *testing.T) {
 	gate := runnertest.NewGate()
-	e := newEnv(t, Config{MaxConcurrent: 4}, runnertest.Hold(gate, 0))
+	e := newEnv(t, Config{OnBusy: Queue, MaxConcurrent: 4}, runnertest.Hold(gate, 0))
 	e.start(t)
 	a1 := e.submit(t, "repo-a")
 	a2 := e.submit(t, "repo-a")
@@ -307,11 +307,12 @@ func TestQueueFull(t *testing.T) {
 
 // --- what to do with a new job whose name is busy ---
 
-func TestCoalesceReplacesTheWaitingJob(t *testing.T) {
+func TestCoalesceKeepsOnlyTheLatestOfTheWaitingJobs(t *testing.T) {
 	gate := runnertest.NewGate()
-	e := newEnv(t, Config{MaxConcurrent: 1, OnBusy: Coalesce}, runnertest.Hold(gate, 0))
+	hold := runnertest.Hold(gate, 0)
+	e := newEnv(t, Config{MaxConcurrent: 1, OnBusy: Coalesce}, hold)
 	e.start(t)
-	running := e.submit(t, "repo")
+	busy := e.submit(t, "other") // keeps the only slot, so both jobs of "repo" wait
 	e.waitStarted(t)
 	old := e.submit(t, "repo")
 	newest := e.submit(t, "repo")
@@ -320,7 +321,7 @@ func TestCoalesceReplacesTheWaitingJob(t *testing.T) {
 		t.Fatalf("a replaced job says by whom: %+v", sup)
 	}
 	gate.Open()
-	e.waitState(t, running.ID, job.Succeeded) // the running one is never touched
+	e.waitState(t, busy.ID, job.Succeeded) // another name is never touched
 	e.waitState(t, newest.ID, job.Succeeded)
 	if n := len(e.fake.Calls()); n != 2 {
 		t.Fatalf("the replaced job must never run, %d ran", n)
@@ -759,7 +760,7 @@ func TestPruneByAgeNeverTouchesUnfinishedJobs(t *testing.T) {
 // --- concurrency hygiene (run with -race) ---
 
 func TestManyConcurrentSubmits(t *testing.T) {
-	e := newEnv(t, Config{MaxConcurrent: 3, MaxPending: 1000}, runnertest.Exit(0))
+	e := newEnv(t, Config{OnBusy: Queue, MaxConcurrent: 3, MaxPending: 1000}, runnertest.Exit(0))
 	e.start(t)
 	var wg sync.WaitGroup
 	ids := make(chan job.ID, 200)

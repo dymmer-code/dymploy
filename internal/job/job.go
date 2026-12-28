@@ -91,13 +91,17 @@ type Job struct {
 	// Numbers are never reused, so "github/acme/app #12" always means the same run.
 	Number int    `json:"number,omitempty"`
 	Kind   string `json:"kind"`
-	State  State  `json:"state"`
+	// Group tells apart the jobs of a name that do not replace each other.
+	Group string `json:"group,omitempty"`
+	State State  `json:"state"`
 	// Params and Input are opaque to everything but the runner of Kind.
 	Params json.RawMessage `json:"params,omitempty"`
 	Input  json.RawMessage `json:"input,omitempty"`
 
-	CreatedAt  time.Time `json:"created_at"`
-	StartedAt  time.Time `json:"started_at,omitzero"`
+	CreatedAt time.Time `json:"created_at"`
+	StartedAt time.Time `json:"started_at,omitzero"`
+	// NoReturnAt is when the job passed its point of no return.
+	NoReturnAt time.Time `json:"no_return_at,omitzero"`
 	FinishedAt time.Time `json:"finished_at,omitzero"`
 	// ExitCode is set when the work ran to the end.
 	ExitCode *int `json:"exit_code,omitempty"`

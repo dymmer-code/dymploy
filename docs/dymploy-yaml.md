@@ -171,6 +171,24 @@ An older dymploy rejects a file that names no target: update the builder first. 
 | `deploy.timeout` runs out | The command stops; optional recovery runs if steps/check had started. | 124 |
 | Target unreachable, damaged upload (sha256 differs), job stopped | An error of the runner (not of the file); a stopped job ends `aborted` with its reason. | — |
 
+### Point of no return
+
+A newer job of the same branch stops the one that is running, and `dymploy abort` does too, until the job reaches its point of
+no return: the first step of `deploy.steps`, or the step marked `no_return: true` (one at most).
+
+```yaml
+deploy:
+  target: production
+  steps:
+    - {name: fetch, run: "git fetch --all"}              # can be cut: it changes nothing that runs
+    - {name: migrate, run: "./migrate", no_return: true} # from here on the job runs to the end
+    - {name: restart, run: "systemctl restart app"}
+```
+
+Steps before the mark must be safe to cut at any moment. A stopped job does not run `steps_undo`, but it does run
+`finally`, with `DYMPLOY_DEPLOY_STATUS=aborted`: clean up there what those steps leave behind. With several targets the first
+one to reach the mark commits the whole job. A server older than this feature rejects a definition that has `no_return`.
+
 ### Recovery and finalization
 
 These optional fields extend version 1 for **SSH deployments only**. Existing definitions keep their

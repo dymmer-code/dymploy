@@ -116,7 +116,7 @@ func (e *Enqueuer) Submit(ctx context.Context, ev provider.Event) (job.Job, erro
 		return job.Job{}, err
 	}
 	return e.sub.Submit(ctx, queue.Request{
-		Name: ev.Provider + "/" + ev.FullName, Kind: e.kind, Params: e.params, Input: input,
+		Name: ev.Provider + "/" + ev.FullName, Kind: e.kind, Group: ev.Ref, Params: e.params, Input: input,
 	})
 }
 
@@ -159,7 +159,8 @@ func (e *Enqueuer) SubmitScoped(ctx context.Context, ev provider.Event, origin j
 	if err != nil {
 		return job.Job{}, err
 	}
-	return e.sub.Submit(ctx, queue.Request{Name: ev.Provider + "/" + ev.FullName, Kind: e.kind, Params: raw, Input: input, Origin: &origin})
+	// Two applications of one repository and ref deploy to their own places: neither replaces the other.
+	return e.sub.Submit(ctx, queue.Request{Name: ev.Provider + "/" + ev.FullName, Kind: e.kind, Group: origin.App + " " + ev.Ref, Params: raw, Input: input, Origin: &origin})
 }
 
 // WithManual makes Enqueue ignore the events fn says belong only to applications that run when a person starts them.

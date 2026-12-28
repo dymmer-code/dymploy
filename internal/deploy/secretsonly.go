@@ -51,6 +51,8 @@ type SecretsRequest struct {
 	Event  provider.Event
 	JobID  string
 	Log    runner.Reporter
+	// Commit declares the point of no return, which here is the first of secrets_steps.
+	Commit func() error
 }
 
 // RunSecrets fetches the target's secrets, uploads them, runs deploy.secrets_steps with the path in
@@ -114,6 +116,9 @@ func (d *Deployer) RunSecrets(parent context.Context, r SecretsRequest) (int, er
 		return code, nil
 	}
 	n := len(r.Deploy.SecretsSteps)
+	if err := commit(r.Commit); err != nil {
+		return ended(err)
+	}
 	for i, s := range r.Deploy.SecretsSteps {
 		name := stepName(s.Name, i)
 		log.System(fmt.Sprintf("secrets [%d/%d] %s", i+1, n, name))

@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"io/fs"
 	"path"
+	"slices"
 	"strings"
 	"time"
 
@@ -124,10 +125,17 @@ type DeployStep struct {
 	Run      string            `yaml:"run"`
 	RunFirst string            `yaml:"run_first"`
 	RunLast  string            `yaml:"run_last"`
+	NoReturn bool              `yaml:"no_return"`
 	Env      map[string]string `yaml:"env"`
 }
 
 // Script is the command of the step, whichever of the three keys says it.
+// PointOfNoReturn is the step of deploy.steps from which the job cannot be stopped: the one marked
+// no_return, or else the first one.
+func (d *Deploy) PointOfNoReturn() int {
+	return max(0, slices.IndexFunc(d.Steps, func(s DeployStep) bool { return s.NoReturn }))
+}
+
 func (s DeployStep) Script() string {
 	switch {
 	case s.RunFirst != "":

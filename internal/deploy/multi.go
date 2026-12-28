@@ -107,7 +107,7 @@ func (d *Deployer) RunMany(ctx context.Context, r Request, targets []Target, rep
 				var code int
 				var err error
 				if r.SecretsOnly {
-					code, err = d.RunSecrets(ctx, SecretsRequest{Target: req.Target, Deploy: req.Deploy, Event: req.Event, JobID: req.JobID, Log: req.Log})
+					code, err = d.RunSecrets(ctx, SecretsRequest{Target: req.Target, Deploy: req.Deploy, Event: req.Event, JobID: req.JobID, Log: req.Log, Commit: req.Commit})
 				} else {
 					code, err = d.Run(ctx, req)
 				}

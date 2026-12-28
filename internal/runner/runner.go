@@ -31,6 +31,10 @@ type Task struct {
 	Log Reporter
 	// Report persists opaque progress for the job API and event consumers.
 	Report func(json.RawMessage) error
+	// Commit declares that the job is about to pass its point of no return: from then on it is not
+	// stopped by hand nor by a newer job. It fails if the job was already told to stop, and the runner
+	// must then not go on. It may be called more than once, and may be nil.
+	Commit func() error
 }
 
 // Result is how a task that ran ended.

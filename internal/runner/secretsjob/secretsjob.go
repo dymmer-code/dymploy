@@ -83,7 +83,7 @@ func (r *Runner) Run(ctx context.Context, t runner.Task) (runner.Result, error) 
 		}
 		targets = append(targets, target)
 	}
-	out, err := r.cfg.Deployer.RunMany(ctx, deploy.Request{SecretsOnly: true, Deploy: m.Deploy, Event: ev, JobID: t.JobID, Log: log}, targets, func(out deploy.Outcome) error {
+	out, err := r.cfg.Deployer.RunMany(ctx, deploy.Request{SecretsOnly: true, Deploy: m.Deploy, Event: ev, JobID: t.JobID, Log: log, Commit: t.Commit}, targets, func(out deploy.Outcome) error {
 		raw, _ := json.Marshal(out)
 		if t.Report != nil {
 			return t.Report(raw)

@@ -106,6 +106,12 @@ func (d *Deployer) publish(ctx context.Context, r Request, ended func(error) (in
 				c, e := ended(fmt.Errorf("reading %s from the artifact: %w", name, err))
 				return c, true, e
 			}
+			// The bucket changes from the first file on.
+			if err := commit(r.Commit); err != nil {
+				tmp.Close()
+				c, e := ended(err)
+				return c, true, e
+			}
 			written, perr := b.Put(ctx, key, contentType(name), sum, size, tmp)
 			tmp.Close()
 			os.Remove(tmp.Name())

@@ -225,6 +225,8 @@ type Request struct {
 	// NotFirst and NotLast say that this target is not the first, or not the last, of deploy.targets (backlog dymploy #44).
 	// Their zero value is a single target, which is both, so a step for the first or the last one runs.
 	NotFirst, NotLast bool
+	// Commit declares the point of no return (runner.Task.Commit); nil does nothing.
+	Commit func() error
 }
 
 var unsafe = regexp.MustCompile(`[^A-Za-z0-9_.-]+`)
@@ -324,8 +326,15 @@ func (d *Deployer) Run(parent context.Context, r Request) (result int, runErr er
 	}
 	phase = "steps"
 	n := len(r.Deploy.Steps)
+	mark := r.Deploy.PointOfNoReturn()
 	for i, s := range r.Deploy.Steps {
 		name := stepName(s.Name, i)
+		// Before the skip below: a step that does not run on this target still marks the place.
+		if i == mark {
+			if err := commit(r.Commit); err != nil {
+				return ended(err)
+			}
+		}
 		if !s.RunsOn(!r.NotFirst, !r.NotLast) {
 			log.System(fmt.Sprintf("[%d/%d] %s skipped: %s", i+1, n, name, r.onlyOn(s)))
 			continue
@@ -381,6 +390,13 @@ func (d *Deployer) Run(parent context.Context, r Request) (result int, runErr er
 	}
 	log.System("deployed to " + t.Name)
 	return 0, nil
+}
+
+func commit(f func() error) error {
+	if f == nil {
+		return nil
+	}
+	return f()
 }
 
 // onlyOn says, for the log, why a step does not run on this target.

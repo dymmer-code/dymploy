@@ -135,7 +135,7 @@ func TestQueueAndRunnerDefaults(t *testing.T) {
 		t.Fatal(err)
 	}
 	q := c.Queue
-	if q.MaxConcurrent != 2 || q.MaxPending != 1000 || q.OnBusy != "queue" || q.LogMaxBytes != 10<<20 || q.KeepJobs != 500 || q.KeepDays != 30 {
+	if q.MaxConcurrent != 2 || q.MaxPending != 1000 || q.OnBusy != "coalesce" || q.LogMaxBytes != 10<<20 || q.KeepJobs != 500 || q.KeepDays != 30 {
 		t.Fatalf("%+v", q)
 	}
 	if c.Runner.Kind != "dryrun" || len(c.Runner.Params) != 0 {

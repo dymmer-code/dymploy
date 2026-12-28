@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"sync"
 	"time"
 
@@ -25,10 +26,11 @@ type Policy string
 
 // The policies.
 const (
-	// Queue (default): the new job waits its turn behind the others of its name.
+	// Queue: the new job waits its turn behind the others of its name.
 	Queue Policy = "queue"
-	// Coalesce: the new job replaces any job of the same name that is still waiting; the one already
-	// running is not touched. Only the latest request of a burst runs.
+	// Coalesce (default): the latest wins. The new job replaces the ones of the same name, kind and
+	// group: those waiting never run and the one running is stopped, unless it is past its point of no
+	// return, in which case the new one waits for it.
 	Coalesce Policy = "coalesce"
 	// Reject: the new job is refused while one of its name is waiting or running.
 	Reject Policy = "reject"
@@ -41,7 +43,7 @@ type Config struct {
 	MaxConcurrent int
 	// MaxPending is how many jobs may wait; 0 means DefaultMaxPending.
 	MaxPending int
-	// OnBusy is the policy for a name that is busy; empty means Queue.
+	// OnBusy is the policy for a name that is busy; empty means Coalesce.
 	OnBusy Policy
 	// StopGrace is how long a job may take to stop before the daemon complains in its log (it cannot
 	// do more: only the runner can stop what it started). 0 means no complaint.
@@ -77,6 +79,8 @@ var (
 	ErrFinished            = errors.New("the job has already finished")
 	ErrNotFinished         = errors.New("only a finished job can be retried")
 	ErrClosed              = errors.New("the queue is not accepting jobs")
+	// ErrCommitted is returned by Abort for a job that passed its point of no return.
+	ErrCommitted = errors.New("the job is past its point of no return and cannot be stopped")
 	// ErrDraining is returned for new jobs while dymploy waits for the work in hand to end before
 	// stopping. Senders should try again later (or elsewhere).
 	ErrDraining = errors.New("dymploy is shutting down and not accepting new jobs")
@@ -95,6 +99,9 @@ type Request struct {
 	Origin *job.Origin
 	Name   string // jobs with the same name run one at a time
 	Kind   string // selects the runner
+	// Group tells apart the jobs of a name that do not replace each other under Coalesce, for example
+	// the branch they are for.
+	Group string
 	// Params and Input are carried to the runner without being looked at.
 	Params  json.RawMessage
 	Input   json.RawMessage
@@ -127,7 +134,9 @@ type running struct {
 	cancel   context.CancelCauseFunc
 	rep      runner.Reporter // set by execute, before the job is visible to Abort
 	stopping bool
-	reason   string
+	// committed is set when the runner passes the point of no return.
+	committed bool
+	reason    string
 	// finished is set once the final state is in the store: from then on nothing may write the job again
 	// (a stop request that arrives while the closing line of the log is being written has nothing to stop).
 	finished bool
@@ -171,7 +180,7 @@ func New(cfg Config, d Deps) (*Manager, error) {
 	}
 	switch cfg.OnBusy {
 	case "":
-		cfg.OnBusy = Queue
+		cfg.OnBusy = Coalesce
 	case Queue, Coalesce, Reject:
 	default:
 		return nil, fmt.Errorf("unknown policy %q (use queue, coalesce or reject)", cfg.OnBusy)
@@ -306,16 +315,19 @@ func (m *Manager) Submit(ctx context.Context, r Request) (job.Job, error) {
 			}
 		}
 	}
-	superseded := -1
+	superseded := func(o job.Job) bool {
+		return m.cfg.OnBusy == Coalesce && o.Name == r.Name && o.Kind == r.Kind && o.Group == r.Group
+	}
+	replaces := false
 	switch m.cfg.OnBusy {
 	case Reject:
 		if _, busy := m.busy[r.Name]; busy || m.pendingIndex(r.Name) >= 0 {
 			return job.Job{}, fmt.Errorf("%w: %s", ErrRejected, r.Name)
 		}
 	case Coalesce:
-		superseded = m.pendingIndex(r.Name)
+		replaces = slices.ContainsFunc(m.pending, superseded)
 	}
-	if superseded < 0 && len(m.pending) >= m.cfg.MaxPending {
+	if !replaces && len(m.pending) >= m.cfg.MaxPending {
 		return job.Job{}, ErrQueueFull
 	}
 	now := m.d.Now()
@@ -325,18 +337,30 @@ func (m *Manager) Submit(ctx context.Context, r Request) (job.Job, error) {
 	}
 	j := job.Job{
 		ID: m.d.NewID(now), Name: r.Name, Number: number, Kind: r.Kind, State: job.Queued,
-		Origin: r.Origin, Params: r.Params, Input: r.Input, CreatedAt: now, RetryOf: r.RetryOf,
+		Origin: r.Origin, Group: r.Group, Params: r.Params, Input: r.Input, CreatedAt: now, RetryOf: r.RetryOf,
 	}
 	if err := m.d.Store.Put(ctx, j); err != nil {
 		return job.Job{}, fmt.Errorf("storing the job: %w", err)
 	}
-	if superseded >= 0 {
-		old := m.pending[superseded]
-		m.pending = append(m.pending[:superseded], m.pending[superseded+1:]...)
-		m.finishWaiting(ctx, old, job.Aborted, fmt.Sprintf("superseded by %s", j.ID))
+	why := fmt.Sprintf("superseded by %s", j.ID)
+	var replaced []job.Job
+	m.pending = slices.DeleteFunc(m.pending, func(o job.Job) bool {
+		if !superseded(o) {
+			return false
+		}
+		replaced = append(replaced, o)
+		return true
+	})
+	for _, old := range replaced {
+		m.finishWaiting(ctx, old, job.Aborted, why)
 	}
 	m.pending = append(m.pending, j)
 	m.publish(Event{Type: EventQueued, Job: j})
+	for _, run := range m.running {
+		if !run.committed && superseded(run.job) {
+			m.requestStop(run, why)
+		}
+	}
 	m.dispatch()
 	return j, nil
 }
@@ -354,6 +378,9 @@ func (m *Manager) Abort(ctx context.Context, id job.ID, reason string) error {
 	if r, ok := m.running[id]; ok {
 		if r.finished {
 			return ErrFinished
+		}
+		if r.committed {
+			return ErrCommitted
 		}
 		m.requestStop(r, reason)
 		return nil
@@ -407,14 +434,17 @@ func (m *Manager) requestStop(r *running, reason string) {
 }
 
 // Halt makes the queue stop for good: no new jobs are accepted, no waiting job is started (they stay
-// queued for the next run) and every running job is asked to stop. Use WaitStopped to know when
+// queued for the next run) and every running job is asked to stop, except those past their point of
+// no return, which run to the end. Use WaitStopped to know when
 // they have.
 func (m *Manager) Halt(reason string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.open = false
 	for _, r := range m.running {
-		m.requestStop(r, reason)
+		if !r.committed {
+			m.requestStop(r, reason)
+		}
 	}
 	m.notify()
 }
@@ -499,7 +529,7 @@ func (m *Manager) Retry(ctx context.Context, id job.ID) (job.Job, error) {
 		copy.Request = ""
 		origin = &copy
 	}
-	return m.Submit(ctx, Request{Origin: origin, Name: j.Name, Kind: j.Kind, Params: j.Params, Input: input, RetryOf: j.ID})
+	return m.Submit(ctx, Request{Origin: origin, Group: j.Group, Name: j.Name, Kind: j.Kind, Params: j.Params, Input: input, RetryOf: j.ID})
 }
 
 // Get returns a job.
@@ -686,6 +716,29 @@ func (m *Manager) execute(ctx context.Context, r *running) {
 	m.notify()
 }
 
+// commit marks a running job as past its point of no return, unless it was already told to stop. The
+// check and the mark are one step for Abort and Submit.
+func (m *Manager) commit(ctx context.Context, id job.ID) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	r := m.running[id]
+	if r == nil || r.committed {
+		return nil
+	}
+	if ctx.Err() != nil {
+		return context.Cause(ctx)
+	}
+	r.committed = true
+	r.job.NoReturnAt = m.d.Now()
+	if err := m.d.Store.Put(context.Background(), r.job); err != nil {
+		m.log.Error("could not record the point of no return", "job", id, "error", err)
+	}
+	if r.rep != nil {
+		r.rep.System("point of no return: from here on this job cannot be stopped")
+	}
+	return nil
+}
+
 // run calls the runner, turning a panic into an error so one bad runner cannot take the daemon down.
 func (m *Manager) run(ctx context.Context, j job.Job, rep runner.Reporter) (res runner.Result, err error) {
 	defer func() {
@@ -697,7 +750,7 @@ func (m *Manager) run(ctx context.Context, j job.Job, rep runner.Reporter) (res 
 	if err != nil {
 		return runner.Result{}, err
 	}
-	return rn.Run(ctx, runner.Task{JobID: string(j.ID), Name: j.Name, Kind: j.Kind, Params: j.Params, Input: j.Input, Log: rep, Report: func(details json.RawMessage) error {
+	return rn.Run(ctx, runner.Task{Commit: func() error { return m.commit(ctx, j.ID) }, JobID: string(j.ID), Name: j.Name, Kind: j.Kind, Params: j.Params, Input: j.Input, Log: rep, Report: func(details json.RawMessage) error {
 		m.mu.Lock()
 		defer m.mu.Unlock()
 		r := m.running[j.ID]

@@ -367,7 +367,7 @@ func (b *build) deploy(ctx context.Context, targets []deploy.Target) (runner.Res
 		return runner.Result{}, err
 	}
 	out, err := b.r.cfg.Deployer.RunMany(ctx, deploy.Request{
-		Deploy: b.m.Deploy, Event: b.ev, JobID: b.t.JobID, Record: rec, File: file, Log: b.t.Log, Params: b.params,
+		Deploy: b.m.Deploy, Event: b.ev, JobID: b.t.JobID, Record: rec, File: file, Log: b.t.Log, Params: b.params, Commit: b.t.Commit,
 	}, targets, func(out deploy.Outcome) error {
 		out.ArtifactJob = b.id
 		data, _ := json.Marshal(out)
