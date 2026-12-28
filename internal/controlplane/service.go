@@ -9,6 +9,7 @@ import (
 	"github.com/dymmer-code/dymploy/internal/deploy"
 	"github.com/dymmer-code/dymploy/internal/job"
 	"github.com/dymmer-code/dymploy/internal/provider"
+	"github.com/dymmer-code/dymploy/internal/queue"
 	"slices"
 )
 
@@ -49,21 +50,28 @@ func safeJob(j job.Job) job.Job {
 	}
 	return j
 }
+
+// errorCode is what Dymmer is told about a command that failed: a word it knows, never the error itself.
+func errorCode(err error) string {
+	switch {
+	case errors.Is(err, ErrPending):
+		return "pending_acceptance"
+	case errors.Is(err, ErrInvalidParams):
+		return "invalid_params"
+	case errors.Is(err, job.ErrNotFound):
+		return "not_found"
+	case errors.Is(err, queue.ErrCommitted):
+		return "point_of_no_return"
+	}
+	return "unavailable"
+}
+
 func (s *Service) Handle(ctx context.Context, c Command) Result {
 	data, err := s.handle(ctx, c)
 	out := Result{ID: c.ID, Data: data}
 	if err != nil {
 		out.Data = nil
-		out.Error = "unavailable"
-		if errors.Is(err, ErrPending) {
-			out.Error = "pending_acceptance"
-		}
-		if errors.Is(err, ErrInvalidParams) {
-			out.Error = "invalid_params"
-		}
-		if errors.Is(err, job.ErrNotFound) {
-			out.Error = "not_found"
-		}
+		out.Error = errorCode(err)
 	}
 	return out
 }
