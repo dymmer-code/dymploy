@@ -327,6 +327,20 @@ Nothing outside `internal/runner/docker` knows about containers (`internal/archi
 real engine are tagged: `go test -tags integration ./internal/runner/docker/` (and `./internal/deploy/sshremote/` against a real OpenSSH, see the file's header) (set `DYMPLOY_IT_DIR` under your home when
 the engine runs in a VM such as Colima).
 
+## Updating
+
+```sh
+dymploy update --check     # the installed version and the latest release
+sudo dymploy update        # install the latest one
+sudo dymploy update --version v0.15.0   # a given one, also to go back
+```
+
+The download is verified against the release's `checksums.txt` and the new binary must run and report that version before it
+replaces the current one, which stays beside it as `dymploy.previous`. A link is followed and the file it points to is
+replaced. The command only changes the file: restart the service yourself to use it (`dymploy stop --graceful` lets the jobs
+in hand end). If something else installs dymploy (a package manager, a configuration tool that pins a version), update it
+there instead.
+
 ## Looking at the jobs
 
 The same binary talks to the running daemon through the control socket (`--socket`, or the one in the configuration):
